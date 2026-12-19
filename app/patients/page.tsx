@@ -125,80 +125,12 @@ const getSaleAmount = (s: any) => {
     return amt;
   }
   if (Array.isArray(s.items)) {
-    return s.items.reduce((sum: number, item: any) => sum + ((Number(item.price) || 0) * (Number(item.quantity) || 1)), 0);
+    return s.items.reduce(
+      (sum: number, item: any) => sum + Math.round((Number(item.price) || 0) * (Number(item.quantity) || 1)),
+      0
+    );
   }
   return 0;
-};
-
-const calculatePatientCumulativeSales = (patientsList: any[], salesList: any[]) => {
-  if (patientsList.length === 0 || salesList.length === 0) return [];
-
-  const patientIdSet = new Set(patientsList.map(p => String(p.id)));
-
-  const groups: Record<string, {
-    repPatient: any;
-    memberIds: Set<string>;
-    memberNames: Set<string>;
-    totalAmt: number;
-    count: number;
-  }> = {};
-
-  patientsList.forEach(p => {
-    const hasValidRep = p.representative_id && patientIdSet.has(String(p.representative_id));
-    const repId = hasValidRep ? String(p.representative_id) : String(p.id);
-    const repPatient = hasValidRep
-      ? patientsList.find(pt => String(pt.id) === repId) || p
-      : p;
-
-    if (!groups[repId]) {
-      groups[repId] = {
-        repPatient,
-        memberIds: new Set<string>(),
-        memberNames: new Set<string>(),
-        totalAmt: 0,
-        count: 0,
-      };
-    }
-
-    groups[repId].memberIds.add(String(p.id));
-    if (p.name && p.name.trim()) {
-      groups[repId].memberNames.add(p.name.trim());
-    }
-  });
-
-  const groupList = Object.values(groups);
-
-  salesList.forEach(s => {
-    const amt = s.computed_amount ?? getSaleAmount(s);
-    const sPatientId = s.patient_id ? String(s.patient_id) : null;
-    const sPatientName = (s.patient_name || "").trim();
-
-    let matchedGroup = sPatientId
-      ? groupList.find(g => g.memberIds.has(sPatientId))
-      : undefined;
-
-    if (!matchedGroup && sPatientName && (!sPatientId || !patientIdSet.has(sPatientId))) {
-      matchedGroup = groupList.find(g => g.memberNames.has(sPatientName));
-    }
-
-    if (matchedGroup) {
-      matchedGroup.totalAmt += amt;
-      matchedGroup.count += 1;
-    }
-  });
-
-  return groupList
-    .filter(g => g.totalAmt > 0 || g.count > 0)
-    .map(g => ({
-      key: String(g.repPatient.id),
-      patient: g.repPatient,
-      patientId: g.repPatient.id,
-      name: g.repPatient.name,
-      customId: g.repPatient.custom_id,
-      totalAmt: g.totalAmt,
-      count: g.count,
-    }))
-    .sort((a, b) => b.totalAmt - a.totalAmt);
 };
 
 export default function PatientsPage() {
@@ -211,6 +143,10 @@ export default function PatientsPage() {
   const [currentDate, setCurrentDate] = useState<Date | null>(null);
 
   const [selectedPatient, setSelectedPatient] = useState<any | null>(null);
+
+  // 우측 통합 타임라인 필터 및 정렬
+  const [timelineFilter, setTimelineFilter] = useState<"all" | "consult" | "sale">("all");
+  const [timelineSortOrder, setTimelineSortOrder] = useState<"desc" | "asc">("desc");
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingPatientId, setEditingPatientId] = useState<string | null>(null);
@@ -296,7 +232,10 @@ export default function PatientsPage() {
       setSales(normalizedSales);
     }
 
-    const { data: cData, error: cError } = await supabase.from("consultations").select("*").order("created_at", { ascending: false });
+    const { data: cData, error: cError } = await supabase
+      .from("consultations")
+      .select("*")
+      .order("created_at", { ascending: false });
     if (cError) console.error("상담 데이터 로딩 에러:", cError.message);
     if (cData) {
       const withSignedUrls = await Promise.all(
@@ -305,7 +244,9 @@ export default function PatientsPage() {
             const signedUrls = await Promise.all(
               c.image_urls.map(async (path: string) => {
                 if (path.startsWith("http")) return path;
-                const { data: signedData } = await supabase.storage.from("consultation-images").createSignedUrl(path, 60 * 60);
+                const { data: signedData } = await supabase.storage
+                  .from("consultation-images")
+                  .createSignedUrl(path, 60 * 60);
                 return signedData?.signedUrl || "";
               })
             );
@@ -318,12 +259,20 @@ export default function PatientsPage() {
     }
   };
 
-  // 상담 내역 클릭 시 상담 기록 조회(/consultations/history) 해당 내역으로 이동
+  // 상담 내역 버튼 클릭 시 상담 기록 조회(/consultations/history) 해당 내역으로 이동
   const handleNavigateToConsultation = (consultation: any) => {
     if (!consultation?.id) return;
     setHistoryModalPatient(null);
     router.push(`/consultations/history?id=${encodeURIComponent(String(consultation.id))}`);
   };
+
+  const patientNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    patients.forEach(p => {
+      if (p?.id) map.set(String(p.id), p.name || "");
+    });
+    return map;
+  }, [patients]);
 
   const selectedPatientLabRecords: LabRecord[] = useMemo(() => {
     if (!selectedPatient || !Array.isArray(selectedPatient.lab_records)) return [];
@@ -603,7 +552,10 @@ export default function PatientsPage() {
 
   const getPatientStats = (patient: any) => {
     const familyMembers = patients.filter(
-      p => p.id === patient.id || p.representative_id === patient.id || (patient.representative_id && p.representative_id === patient.representative_id)
+      p =>
+        p.id === patient.id ||
+        p.representative_id === patient.id ||
+        (patient.representative_id && p.representative_id === patient.representative_id)
     );
     const uniquePatientIds = Array.from(new Set([String(patient.id), ...familyMembers.map(p => String(p.id))]));
     const familyNames = new Set(familyMembers.map(p => (p.name || "").trim()).filter(Boolean));
@@ -619,19 +571,21 @@ export default function PatientsPage() {
         return dateB - dateA;
       });
 
-    const pSales = sales.filter(s => {
-      const sPatientId = s.patient_id ? String(s.patient_id) : null;
-      if (sPatientId && allPatientIds.has(sPatientId)) {
-        return uniquePatientIds.includes(sPatientId);
-      }
-      const sName = (s.patient_name || "").trim();
-      return sName !== "" && familyNames.has(sName);
-    });
+    const pSales = sales
+      .filter(s => {
+        const sPatientId = s.patient_id ? String(s.patient_id) : null;
+        if (sPatientId && allPatientIds.has(sPatientId)) {
+          return uniquePatientIds.includes(sPatientId);
+        }
+        const sName = (s.patient_name || "").trim();
+        return sName !== "" && familyNames.has(sName);
+      })
+      .sort((a, b) => (b.sale_date_str || "").localeCompare(a.sale_date_str || ""));
 
     const count = pConsults.length;
     const totalAmount = pSales.reduce((sum, s) => sum + (s.computed_amount ?? getSaleAmount(s)), 0);
 
-    const lastDate = count > 0 ? (pConsults[0].consultation_date || pConsults[0].created_at.split("T")[0]) : "-";
+    const lastDate = count > 0 ? pConsults[0].consultation_date || pConsults[0].created_at.split("T")[0] : "-";
 
     return { count, totalAmount, lastDate, pConsults, pSales };
   };
@@ -646,54 +600,19 @@ export default function PatientsPage() {
   });
   const returningCount = Object.values(patientConsultCounts).filter(cnt => cnt >= 2).length;
 
-  const customerSalesRankingAll = useMemo(
-    () => calculatePatientCumulativeSales(patients, sales),
-    [patients, sales]
-  );
-
-  const totalSalesSumAll = useMemo(
-    () => customerSalesRankingAll.reduce((sum, c) => sum + c.totalAmt, 0),
-    [customerSalesRankingAll]
-  );
-
-  const customerSalesRanking3Months = useMemo(() => {
-    if (!currentDate) return [];
-
-    const threeMonthsAgo = new Date(currentDate);
-    threeMonthsAgo.setHours(0, 0, 0, 0);
-    threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
-
-    const recentSales = sales.filter(s => {
-      const dateStr = s.sale_date_str || s.sale_date || s.created_at?.split("T")[0];
-      if (!dateStr) return false;
-      const [y, m, d] = dateStr.split("-").map(Number);
-      const saleDateObj = y && m && d ? new Date(y, m - 1, d) : new Date(dateStr);
-      return !isNaN(saleDateObj.getTime()) && saleDateObj >= threeMonthsAgo;
-    });
-
-    return calculatePatientCumulativeSales(patients, recentSales);
-  }, [patients, sales, currentDate]);
-
-  const totalSalesSum3Months = useMemo(
-    () => customerSalesRanking3Months.reduce((sum, c) => sum + c.totalAmt, 0),
-    [customerSalesRanking3Months]
-  );
-
-  const handleSelectTopCustomer = (item: { patient?: any; patientId: string | null; name: string }) => {
-    if (item.patient) {
-      setSelectedPatient(item.patient);
-      return;
-    }
-    const found =
-      (item.patientId ? patients.find(p => String(p.id) === String(item.patientId)) : null) ||
-      patients.find(p => (p.name || "").trim() === item.name.trim());
-    if (found) setSelectedPatient(found);
-  };
-
   const handleOpenRegister = () => {
     setEditingPatientId(null);
-    setName(""); setCustomId(""); setPhone(""); setAddress(""); setGender("남"); setBirthYear(""); setBodyType("선택 안함");
-    setTagsInput(""); setMemo(""); setRepresentativeId(""); setRepSearch("");
+    setName("");
+    setCustomId("");
+    setPhone("");
+    setAddress("");
+    setGender("남");
+    setBirthYear("");
+    setBodyType("선택 안함");
+    setTagsInput("");
+    setMemo("");
+    setRepresentativeId("");
+    setRepSearch("");
     setIsModalOpen(true);
   };
 
@@ -733,7 +652,11 @@ export default function PatientsPage() {
       .filter(t => t.length > 0);
 
     const payload = {
-      name, custom_id: customId, phone, address, gender,
+      name,
+      custom_id: customId,
+      phone,
+      address,
+      gender,
       birth_year: birthYear ? parseInt(birthYear) : null,
       body_type: bodyType === "선택 안함" ? null : bodyType,
       tags: tagsArray,
@@ -745,11 +668,19 @@ export default function PatientsPage() {
     if (editingPatientId) {
       const { error } = await supabase.from("patients").update(payload).eq("id", editingPatientId);
       if (error) alert("수정 실패: " + error.message);
-      else { alert("고객 정보가 수정되었습니다."); setIsModalOpen(false); fetchData(); }
+      else {
+        alert("고객 정보가 수정되었습니다.");
+        setIsModalOpen(false);
+        fetchData();
+      }
     } else {
       const { error } = await supabase.from("patients").insert([payload]);
       if (error) alert("등록 실패: " + error.message);
-      else { alert("신규 고객이 등록되었습니다."); setIsModalOpen(false); fetchData(); }
+      else {
+        alert("신규 고객이 등록되었습니다.");
+        setIsModalOpen(false);
+        fetchData();
+      }
     }
   };
 
@@ -757,7 +688,11 @@ export default function PatientsPage() {
     if (!confirm("정말 이 고객을 삭제하시겠습니까?")) return;
     const { error } = await supabase.from("patients").delete().eq("id", id);
     if (error) alert("삭제 실패: " + error.message);
-    else { alert("삭제되었습니다."); setSelectedPatient(null); fetchData(); }
+    else {
+      alert("삭제되었습니다.");
+      setSelectedPatient(null);
+      fetchData();
+    }
   };
 
   const enrichedPatients = patients.map(p => {
@@ -768,7 +703,10 @@ export default function PatientsPage() {
 
   const filteredPatients = enrichedPatients.filter(p => {
     const term = searchTerm.toLowerCase();
-    const matchNameOrId = p.name?.toLowerCase().includes(term) || p.custom_id?.toLowerCase().includes(term) || p.phone?.includes(term);
+    const matchNameOrId =
+      p.name?.toLowerCase().includes(term) ||
+      p.custom_id?.toLowerCase().includes(term) ||
+      p.phone?.includes(term);
     const matchTag = p.tags?.some((t: string) => t.toLowerCase().includes(term));
     const matchAddress = p.address?.toLowerCase().includes(term);
     return matchNameOrId || matchTag || matchAddress;
@@ -776,67 +714,121 @@ export default function PatientsPage() {
 
   const sortedPatients = [...filteredPatients].sort((a, b) => a.name.localeCompare(b.name));
 
-  const selectedPatientStats = selectedPatient ? getPatientStats(selectedPatient) : { count: 0, totalAmount: 0, lastDate: "-", pConsults: [], pSales: [] };
-  const salesModalStats = salesHistoryModalPatient ? getPatientStats(salesHistoryModalPatient) : { count: 0, totalAmount: 0, lastDate: "-", pConsults: [], pSales: [] };
+  const selectedPatientStats = selectedPatient
+    ? getPatientStats(selectedPatient)
+    : { count: 0, totalAmount: 0, lastDate: "-", pConsults: [], pSales: [] };
+  const salesModalStats = salesHistoryModalPatient
+    ? getPatientStats(salesHistoryModalPatient)
+    : { count: 0, totalAmount: 0, lastDate: "-", pConsults: [], pSales: [] };
 
   const selectedPatientAllPhotos = selectedPatient
     ? consultations
         .filter(c => c.patient_id === selectedPatient.id)
-        .sort((a, b) => new Date(b.consultation_date || b.created_at).getTime() - new Date(a.consultation_date || a.created_at).getTime())
-        .flatMap(c => (c.display_image_urls || []).map((url: string) => ({
-          url,
-          date: c.consultation_date || c.created_at.split("T")[0],
-          prescription: c.prescription,
-        })))
+        .sort(
+          (a, b) =>
+            new Date(b.consultation_date || b.created_at).getTime() -
+            new Date(a.consultation_date || a.created_at).getTime()
+        )
+        .flatMap(c =>
+          (c.display_image_urls || []).map((url: string) => ({
+            url,
+            date: c.consultation_date || c.created_at.split("T")[0],
+            prescription: c.prescription,
+          }))
+        )
     : [];
+
+  // 우측 통합 타임라인: 상담 + 판매를 날짜(YYYY-MM-DD)별로 병합
+  const timelineGroups = useMemo(() => {
+    if (!selectedPatient) return [];
+
+    const map = new Map<string, { date: string; consults: any[]; sales: any[] }>();
+
+    const ensureBucket = (dateKey: string) => {
+      const key = dateKey || "날짜미상";
+      if (!map.has(key)) {
+        map.set(key, { date: key, consults: [], sales: [] });
+      }
+      return map.get(key)!;
+    };
+
+    if (timelineFilter === "all" || timelineFilter === "consult") {
+      selectedPatientStats.pConsults.forEach(c => {
+        const dKey = c.consultation_date || (c.created_at ? c.created_at.split("T")[0] : "");
+        ensureBucket(dKey).consults.push(c);
+      });
+    }
+
+    if (timelineFilter === "all" || timelineFilter === "sale") {
+      selectedPatientStats.pSales.forEach(s => {
+        const dKey = s.sale_date_str || s.sale_date || (s.created_at ? s.created_at.split("T")[0] : "");
+        ensureBucket(dKey).sales.push(s);
+      });
+    }
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.date === "날짜미상") return 1;
+      if (b.date === "날짜미상") return -1;
+      return timelineSortOrder === "desc" ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date);
+    });
+  }, [selectedPatient, selectedPatientStats.pConsults, selectedPatientStats.pSales, timelineFilter, timelineSortOrder]);
 
   return (
     <div className="w-full h-[calc(100vh-32px)] flex flex-col space-y-2 overflow-hidden max-w-[1700px] mx-auto pb-1 text-xs">
-
       {/* 상단 헤더 */}
       <div className="bg-white px-4 py-2.5 rounded-2xl shadow-sm border border-slate-200 flex justify-between items-center flex-shrink-0">
         <h1 className="text-base font-extrabold text-slate-900">고객 관리</h1>
-        <button onClick={handleOpenRegister} className="px-3.5 py-1.5 bg-[#528771] hover:bg-[#3d6856] text-white rounded-xl font-black text-xs transition shadow-sm whitespace-nowrap">
+        <button
+          onClick={handleOpenRegister}
+          className="px-3.5 py-1.5 bg-[#528771] hover:bg-[#3d6856] text-white rounded-xl font-black text-xs transition shadow-sm whitespace-nowrap"
+        >
           + 신규 고객 등록
         </button>
       </div>
 
-      {/* 3분할 인터페이스 */}
+      {/* 3분할 인터페이스: 1열(축소) / 2열(상세·혈액검사·판매요약·사진) / 3열(상담+판매 통합 타임라인 확대) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 flex-1 min-h-0">
-
-        {/* 1열: 고객 목록 */}
-        <div className="lg:col-span-5 bg-white rounded-3xl shadow-sm border border-slate-200 flex flex-col overflow-hidden p-3.5 space-y-2.5">
-
-          <div className="grid grid-cols-3 gap-2 flex-shrink-0">
-            <div className="p-2.5 bg-slate-50 rounded-2xl border border-slate-100 flex flex-col justify-between">
-              <span className="text-[10px] font-bold text-slate-400">전체 고객</span>
-              <div className="text-base font-extrabold text-slate-900 mt-0.5">{totalPatientsCount}<span className="text-[10px] font-semibold text-slate-500 ml-0.5">명</span></div>
+        {/* 1열: 고객 목록 (축소) */}
+        <div className="lg:col-span-3 bg-white rounded-3xl shadow-sm border border-slate-200 flex flex-col overflow-hidden p-3 space-y-2">
+          <div className="grid grid-cols-3 gap-1.5 flex-shrink-0">
+            <div className="p-2 bg-slate-50 rounded-xl border border-slate-100 flex flex-col justify-between">
+              <span className="text-[9px] font-bold text-slate-400 truncate">전체 고객</span>
+              <div className="text-sm font-extrabold text-slate-900 mt-0.5 whitespace-nowrap">
+                {totalPatientsCount}
+                <span className="text-[9px] font-semibold text-slate-500 ml-0.5">명</span>
+              </div>
             </div>
-            <div className="p-2.5 bg-slate-50 rounded-2xl border border-slate-100 flex flex-col justify-between">
-              <span className="text-[10px] font-bold text-slate-400">활성 고객</span>
-              <div className="text-base font-extrabold text-slate-900 mt-0.5">{activeCount}<span className="text-[10px] font-semibold text-slate-500 ml-0.5">명</span></div>
+            <div className="p-2 bg-slate-50 rounded-xl border border-slate-100 flex flex-col justify-between">
+              <span className="text-[9px] font-bold text-slate-400 truncate">활성 고객</span>
+              <div className="text-sm font-extrabold text-slate-900 mt-0.5 whitespace-nowrap">
+                {activeCount}
+                <span className="text-[9px] font-semibold text-slate-500 ml-0.5">명</span>
+              </div>
             </div>
-            <div className="p-2.5 bg-slate-50 rounded-2xl border border-slate-100 flex flex-col justify-between">
-              <span className="text-[10px] font-bold text-slate-400">재방문 고객</span>
-              <div className="text-base font-extrabold text-slate-900 mt-0.5">{returningCount}<span className="text-[10px] font-semibold text-slate-500 ml-0.5">명</span></div>
+            <div className="p-2 bg-slate-50 rounded-xl border border-slate-100 flex flex-col justify-between">
+              <span className="text-[9px] font-bold text-slate-400 truncate">재방문</span>
+              <div className="text-sm font-extrabold text-slate-900 mt-0.5 whitespace-nowrap">
+                {returningCount}
+                <span className="text-[9px] font-semibold text-slate-500 ml-0.5">명</span>
+              </div>
             </div>
           </div>
 
           <div className="flex-shrink-0">
             <input
               type="text"
-              placeholder="이름, 번호, ID, 주소, 태그 검색..."
+              placeholder="이름, 번호, ID, 주소, 태그..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-[#528771] transition"
+              className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-[11px] font-semibold focus:outline-none focus:border-[#528771] transition"
             />
           </div>
 
-          <div className="text-[11px] font-bold text-slate-400 px-0.5 flex-shrink-0">
+          <div className="text-[10px] font-bold text-slate-400 px-0.5 flex-shrink-0">
             고객 목록 <span className="text-slate-900 font-extrabold">총 {sortedPatients.length}명</span>
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-1 pr-1 hide-scrollbar">
+          <div className="flex-1 overflow-y-auto space-y-1 pr-0.5 hide-scrollbar">
             {sortedPatients.length === 0 ? (
               <div className="py-16 text-center text-slate-400 text-xs">등록된 고객이 없습니다.</div>
             ) : (
@@ -848,35 +840,46 @@ export default function PatientsPage() {
                   <div
                     key={p.id}
                     onClick={() => setSelectedPatient(p)}
-                    className={`p-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 text-xs ${
-                      isSelected ? "bg-teal-50/70 border-teal-600 shadow-2xs" : "bg-white border-slate-100 hover:bg-slate-50/80"
+                    className={`px-2.5 py-2 rounded-xl border transition cursor-pointer flex items-center justify-between gap-1.5 ${
+                      isSelected
+                        ? "bg-teal-50/80 border-teal-600 shadow-2xs"
+                        : "bg-white border-slate-100 hover:bg-slate-50/80"
                     }`}
                   >
-                    <div className="grid grid-cols-12 items-center w-full gap-1.5 text-center text-[11px]">
-                      <div className="col-span-4 text-left truncate pr-1 flex flex-col justify-center">
-                        <span className="font-extrabold text-slate-900 truncate" title={p.custom_id ? `${p.name} (${p.custom_id})` : p.name}>
-                          {p.name} {p.custom_id && <span className="text-[9px] font-semibold text-slate-400 ml-0.5">({p.custom_id})</span>}
+                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className="font-extrabold text-slate-900 text-[11px] truncate"
+                          title={p.custom_id ? `${p.name} (${p.custom_id})` : p.name}
+                        >
+                          {p.name}
+                          {p.custom_id && (
+                            <span className="text-[9px] font-semibold text-slate-400 ml-1">({p.custom_id})</span>
+                          )}
                         </span>
-                        {p.phone && <span className="text-[9px] font-bold text-slate-500 truncate">{p.phone}</span>}
+                        {p.body_type && p.body_type !== "선택 안함" && (
+                          <span className="bg-teal-50 text-teal-800 px-1 py-0.2 rounded text-[9px] font-bold whitespace-nowrap flex-shrink-0">
+                            {p.body_type}
+                          </span>
+                        )}
                       </div>
-
-                      <div className="col-span-3 text-slate-600 font-semibold truncate flex flex-col justify-center">
-                        <span>{ageText} / {p.gender || "-"}</span>
-                      </div>
-
-                      <div className="col-span-2 flex flex-col justify-center items-center">
-                        {p.body_type && p.body_type !== "선택 안함" ? (
-                          <span className="bg-teal-50 text-teal-800 px-1.5 py-0.2 rounded font-bold whitespace-nowrap">{p.body_type}</span>
-                        ) : <span className="text-slate-300">-</span>}
-                      </div>
-
-                      <div className="col-span-3 flex flex-wrap justify-end gap-1 truncate items-center">
-                        {p.tags && p.tags.slice(0, 1).map((tag: string, idx: number) => (
-                          <span key={idx} className={`text-[9px] font-bold px-1.5 py-0.2 rounded border whitespace-nowrap ${getTagColor(tag)}`}>{tag}</span>
-                        ))}
+                      <div className="flex items-center justify-between gap-1 text-[9.5px] text-slate-500 font-semibold">
+                        <span className="truncate">
+                          {ageText}/{p.gender || "-"}
+                          {p.phone ? ` · ${p.phone}` : ""}
+                        </span>
+                        {p.tags && p.tags[0] && (
+                          <span
+                            className={`text-[8.5px] font-bold px-1 py-0.1 rounded border whitespace-nowrap flex-shrink-0 ${getTagColor(
+                              p.tags[0]
+                            )}`}
+                          >
+                            {p.tags[0]}
+                          </span>
+                        )}
                       </div>
                     </div>
-                    <div className="text-slate-300 font-bold flex-shrink-0 ml-0.5">›</div>
+                    <div className="text-slate-300 font-bold flex-shrink-0 text-xs">›</div>
                   </div>
                 );
               })
@@ -885,27 +888,47 @@ export default function PatientsPage() {
         </div>
 
         {/* 2열: 선택된 고객 상세 정보 */}
-        <div className="lg:col-span-4 bg-white rounded-3xl shadow-sm border border-slate-200 flex flex-col overflow-hidden p-3.5 space-y-2.5">
+        <div className="lg:col-span-3 bg-white rounded-3xl shadow-sm border border-slate-200 flex flex-col overflow-hidden p-3.5 space-y-2.5">
           {selectedPatient ? (
             <div className="flex-1 overflow-y-auto space-y-3 pr-1 hide-scrollbar">
-
+              {/* 프로필 카드 */}
               <div className="bg-slate-50 p-3 rounded-2xl border border-slate-100 flex flex-col gap-1.5">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-                    <span>👤</span> {selectedPatient.name} {selectedPatient.custom_id ? `(${selectedPatient.custom_id})` : ""}
+                <div className="flex items-start justify-between gap-1.5">
+                  <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1 min-w-0 break-all">
+                    <span className="flex-shrink-0">👤</span>
+                    <span className="truncate" title={selectedPatient.custom_id ? `${selectedPatient.name} (${selectedPatient.custom_id})` : selectedPatient.name}>
+                      {selectedPatient.name} {selectedPatient.custom_id ? `(${selectedPatient.custom_id})` : ""}
+                    </span>
                   </h2>
-                  <div className="flex items-center gap-1.5">
-                    <button onClick={() => handleOpenEdit(selectedPatient)} className="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg font-bold text-[10px] transition">수정</button>
-                    <button onClick={() => handleDeletePatient(selectedPatient.id)} className="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg font-bold text-[10px] transition">삭제</button>
+                  <div className="flex items-center gap-1 flex-shrink-0">
+                    <button
+                      onClick={() => handleOpenEdit(selectedPatient)}
+                      className="px-2 py-1 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-lg font-bold text-[10px] transition"
+                    >
+                      수정
+                    </button>
+                    <button
+                      onClick={() => handleDeletePatient(selectedPatient.id)}
+                      className="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg font-bold text-[10px] transition"
+                    >
+                      삭제
+                    </button>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600 pt-0.5">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10.5px] text-slate-600 pt-0.5">
                   <span className="font-bold text-teal-800">
-                    {selectedPatient.body_type && selectedPatient.body_type !== "선택 안함" ? selectedPatient.body_type : "체질 미설정"}
+                    {selectedPatient.body_type && selectedPatient.body_type !== "선택 안함"
+                      ? selectedPatient.body_type
+                      : "체질 미설정"}
                   </span>
                   <span>·</span>
-                  <span>{selectedPatient.birth_year && currentDate ? `${currentDate.getFullYear() - selectedPatient.birth_year + 1}세` : "-"} / {selectedPatient.gender || "-"}</span>
+                  <span>
+                    {selectedPatient.birth_year && currentDate
+                      ? `${currentDate.getFullYear() - selectedPatient.birth_year + 1}세`
+                      : "-"}{" "}
+                    / {selectedPatient.gender || "-"}
+                  </span>
 
                   {selectedPatient.phone && (
                     <>
@@ -913,40 +936,57 @@ export default function PatientsPage() {
                       <span className="font-bold">{selectedPatient.phone}</span>
                     </>
                   )}
-
-                  {selectedPatient.tags && selectedPatient.tags.length > 0 && (
-                    <>
-                      <span>·</span>
-                      <div className="flex flex-wrap gap-1">
-                        {selectedPatient.tags.map((tag: string, idx: number) => (
-                          <span key={idx} className={`text-[9px] font-bold px-1.5 py-0.2 rounded border ${getTagColor(tag)}`}>{tag}</span>
-                        ))}
-                      </div>
-                    </>
-                  )}
                 </div>
+
+                {selectedPatient.address && (
+                  <div className="text-[10px] font-semibold text-slate-500 break-words">
+                    📍 {selectedPatient.address}
+                  </div>
+                )}
+
+                {selectedPatient.tags && selectedPatient.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {selectedPatient.tags.map((tag: string, idx: number) => (
+                      <span
+                        key={idx}
+                        className={`text-[9px] font-bold px-1.5 py-0.2 rounded border ${getTagColor(tag)}`}
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {selectedPatient.memo && (
+                  <div className="mt-1 p-2 bg-teal-50/60 border border-teal-100 rounded-xl text-[10.5px] font-semibold text-teal-950 whitespace-pre-line leading-relaxed">
+                    {selectedPatient.memo}
+                  </div>
+                )}
               </div>
 
+              {/* 요약 3칸 */}
               <div className="grid grid-cols-3 gap-1.5 text-center text-xs">
                 <div className="p-2 bg-slate-50 rounded-xl border border-slate-100">
                   <span className="text-[9px] text-slate-400 block mb-0.5">최근 상담일</span>
-                  <span className="font-bold text-slate-800 text-[11px]">{selectedPatientStats.lastDate}</span>
+                  <span className="font-bold text-slate-800 text-[10px] tabular-nums">{selectedPatientStats.lastDate}</span>
                 </div>
                 <div className="p-2 bg-slate-50 rounded-xl border border-slate-100">
                   <span className="text-[9px] text-slate-400 block mb-0.5">상담 횟수</span>
-                  <span className="font-bold text-slate-800 text-[11px]">{selectedPatientStats.count}회</span>
+                  <span className="font-bold text-slate-800 text-[10.5px]">{selectedPatientStats.count}회</span>
                 </div>
                 <div className="p-2 bg-slate-50 rounded-xl border border-slate-100">
                   <span className="text-[9px] text-slate-400 block mb-0.5">누적 결제</span>
-                  <span className="font-bold text-[#528771] text-[11px]">{selectedPatientStats.totalAmount.toLocaleString()}원</span>
+                  <span className="font-bold text-[#528771] text-[10px] tabular-nums">
+                    {selectedPatientStats.totalAmount.toLocaleString()}원
+                  </span>
                 </div>
               </div>
 
               {/* 혈액검사 기록 요약 카드 */}
               <div className="space-y-1.5">
                 <div className="flex justify-between items-center">
-                  <h3 className="text-xs font-extrabold text-slate-900">
-                    🩸 혈액검사 기록 ({selectedPatientLabRecords.length}회)
+                  <h3 className="text-[11px] font-extrabold text-slate-900">
+                    🩸 혈액검사 ({selectedPatientLabRecords.length}회)
                   </h3>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -954,7 +994,7 @@ export default function PatientsPage() {
                       onClick={() => handleOpenLabInput(null)}
                       className="px-2 py-0.5 bg-[#528771] hover:bg-[#3d6856] text-white rounded-md font-bold text-[10px] transition"
                     >
-                      + 결과 입력
+                      + 입력
                     </button>
                     {selectedPatientLabRecords.length > 0 && (
                       <button
@@ -965,7 +1005,7 @@ export default function PatientsPage() {
                         }}
                         className="text-[10px] font-bold text-teal-800 hover:underline"
                       >
-                        전체 표 보기 →
+                        표 보기 →
                       </button>
                     )}
                   </div>
@@ -974,9 +1014,9 @@ export default function PatientsPage() {
                 {selectedPatientLabRecords.length === 0 ? (
                   <div
                     onClick={() => handleOpenLabInput(null)}
-                    className="p-2.5 bg-slate-50 hover:bg-teal-50/40 rounded-xl border border-dashed border-slate-200 text-center text-[11px] text-slate-400 cursor-pointer transition"
+                    className="p-2.5 bg-slate-50 hover:bg-teal-50/40 rounded-xl border border-dashed border-slate-200 text-center text-[10.5px] text-slate-400 cursor-pointer transition"
                   >
-                    등록된 혈액검사 기록이 없습니다. (+ 결과 입력)
+                    등록된 혈액검사 기록 없음 (+ 입력)
                   </div>
                 ) : (
                   <div
@@ -988,10 +1028,10 @@ export default function PatientsPage() {
                   >
                     <div className="flex justify-between items-center text-[10px]">
                       <span className="font-extrabold text-slate-700">
-                        최근 검사일: {selectedPatientLabRecords[0].exam_date}
+                        최근: {selectedPatientLabRecords[0].exam_date}
                       </span>
                       <span className="text-slate-400 font-bold">
-                        {selectedPatientLabRecords[0].items.length}개 항목
+                        {selectedPatientLabRecords[0].items.length}항목
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1">
@@ -1004,7 +1044,7 @@ export default function PatientsPage() {
                         return (
                           <span
                             key={idx}
-                            className="px-1.5 py-0.5 bg-white border border-slate-200/80 rounded-md text-[10px] flex items-center gap-1"
+                            className="px-1.5 py-0.5 bg-white border border-slate-200/80 rounded-md text-[9.5px] flex items-center gap-1"
                           >
                             <span className="text-slate-500 font-semibold">{item.name}</span>
                             <span className={getLabValueColorClass(status)}>{item.value}</span>
@@ -1012,7 +1052,7 @@ export default function PatientsPage() {
                         );
                       })}
                       {selectedPatientLabRecords[0].items.length > 6 && (
-                        <span className="px-1.5 py-0.5 text-[10px] font-bold text-slate-400">
+                        <span className="px-1 py-0.5 text-[9.5px] font-bold text-slate-400">
                           +{selectedPatientLabRecords[0].items.length - 6}
                         </span>
                       )}
@@ -1021,10 +1061,12 @@ export default function PatientsPage() {
                 )}
               </div>
 
-              {/* 최근 판매 내역 */}
+              {/* 최근 판매 내역 요약 */}
               <div className="space-y-1.5">
                 <div className="flex justify-between items-center">
-                  <h3 className="text-xs font-extrabold text-slate-900">🛍️ 최근 판매 내역 ({selectedPatientStats.pSales.length}건)</h3>
+                  <h3 className="text-[11px] font-extrabold text-slate-900">
+                    🛍️ 최근 판매 내역 ({selectedPatientStats.pSales.length}건)
+                  </h3>
                   <button
                     type="button"
                     onClick={() => setSalesHistoryModalPatient(selectedPatient)}
@@ -1033,26 +1075,35 @@ export default function PatientsPage() {
                     전체보기 →
                   </button>
                 </div>
-                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1 hide-scrollbar">
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5 hide-scrollbar">
                   {selectedPatientStats.pSales.length === 0 ? (
-                    <div className="p-3 bg-slate-50 rounded-xl text-center text-[11px] text-slate-400">판매 내역이 없습니다.</div>
+                    <div className="p-3 bg-slate-50 rounded-xl text-center text-[10.5px] text-slate-400">
+                      판매 내역이 없습니다.
+                    </div>
                   ) : (
-                    selectedPatientStats.pSales.slice(0, 3).map(s => {
-                      const itemsText = s.items?.map((i: any) => `${i.name}(${i.quantity})`).join(", ") || "판매 내역";
+                    selectedPatientStats.pSales.slice(0, 5).map(s => {
+                      const itemsText =
+                        s.items?.map((i: any) => `${i.name}(${i.quantity})`).join(", ") || "판매 내역";
                       const subText = [s.payment_method, s.memo].filter(Boolean).join(" · ");
                       return (
                         <div
                           key={s.id}
-                          className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-xs flex flex-col gap-1"
+                          className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-[10.5px] flex flex-col gap-1"
                         >
-                          <div className="flex justify-between items-center font-bold text-slate-700">
-                            <div className="flex items-center gap-2 truncate">
-                              <span className="text-[10px] text-slate-400">{s.sale_date_str || s.sale_date}</span>
-                              <span className="text-teal-900 font-extrabold text-[11px] truncate" title={itemsText}>{itemsText}</span>
-                            </div>
-                            <span className="text-[#528771] font-extrabold flex-shrink-0">{(s.computed_amount ?? getSaleAmount(s)).toLocaleString()}원</span>
+                          <div className="flex justify-between items-center font-bold">
+                            <span className="text-[10px] text-slate-400 tabular-nums">
+                              {s.sale_date_str || s.sale_date}
+                            </span>
+                            <span className="text-[#528771] font-extrabold tabular-nums">
+                              {(s.computed_amount ?? getSaleAmount(s)).toLocaleString()}원
+                            </span>
                           </div>
-                          {subText && <p className="font-semibold text-slate-600 text-[11px] truncate" title={subText}>{subText}</p>}
+                          <div className="text-teal-900 font-extrabold leading-snug break-words">{itemsText}</div>
+                          {subText && (
+                            <p className="font-semibold text-slate-500 text-[10px] truncate" title={subText}>
+                              {subText}
+                            </p>
+                          )}
                         </div>
                       );
                     })
@@ -1060,51 +1111,27 @@ export default function PatientsPage() {
                 </div>
               </div>
 
-              {/* 최근 상담 내역 */}
-              <div className="space-y-1.5 pt-2.5">
-                <div className="flex justify-between items-center">
-                  <h3 className="text-xs font-extrabold text-slate-900">💬 최근 상담 내역 ({selectedPatientStats.pConsults.length}건)</h3>
-                  <button
-                    type="button"
-                    onClick={() => setHistoryModalPatient(selectedPatient)}
-                    className="text-[10px] font-bold text-teal-800 hover:underline"
-                  >
-                    전체보기 →
-                  </button>
-                </div>
-                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1 hide-scrollbar">
-                  {selectedPatientStats.pConsults.length === 0 ? (
-                    <div className="p-3 bg-slate-50 rounded-xl text-center text-[11px] text-slate-400">상담 내역이 없습니다.</div>
-                  ) : (
-                    selectedPatientStats.pConsults.slice(0, 2).map(c => (
-                      <div
-                        key={c.id}
-                        onClick={() => handleNavigateToConsultation(c)}
-                        className="p-2.5 bg-slate-50 hover:bg-teal-50/70 rounded-xl border border-slate-100 hover:border-teal-300 text-xs flex flex-col gap-1 cursor-pointer transition"
-                      >
-                        <div className="flex justify-between items-center font-bold text-slate-700">
-                          <div className="flex items-center gap-2 truncate">
-                            <span className="text-[10px] text-slate-400">{c.consultation_date || c.created_at?.split("T")[0]}</span>
-                            {c.prescription && <span className="text-teal-900 font-extrabold text-[11px] truncate" title={c.prescription}>{c.prescription}</span>}
-                          </div>
-                          {c.amount && <span className="text-purple-800 font-extrabold flex-shrink-0">{c.amount.toLocaleString()}원</span>}
-                        </div>
-                        {c.symptoms && <p className="font-semibold text-slate-600 text-[11px] truncate" title={c.symptoms}>{c.symptoms}</p>}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
+              {/* 첨부 사진 */}
               {selectedPatientAllPhotos.length > 0 && (
                 <div className="space-y-1.5 pt-1">
                   <div className="flex justify-between items-center">
-                    <h3 className="text-xs font-extrabold text-slate-900">📸 첨부 사진 ({selectedPatientAllPhotos.length}장)</h3>
-                    <button onClick={() => setPhotosModalPatient(selectedPatient)} className="text-[10px] font-bold text-blue-700 hover:underline">크게 보기 →</button>
+                    <h3 className="text-[11px] font-extrabold text-slate-900">
+                      📸 첨부 사진 ({selectedPatientAllPhotos.length}장)
+                    </h3>
+                    <button
+                      onClick={() => setPhotosModalPatient(selectedPatient)}
+                      className="text-[10px] font-bold text-blue-700 hover:underline"
+                    >
+                      크게 보기 →
+                    </button>
                   </div>
                   <div className="flex gap-1.5 overflow-x-auto pb-1">
                     {selectedPatientAllPhotos.slice(0, 4).map((photo: any, idx: number) => (
-                      <div key={idx} className="relative w-14 h-14 border rounded-xl overflow-hidden bg-white cursor-pointer flex-shrink-0" onClick={() => setPreviewImageUrl(photo.url)}>
+                      <div
+                        key={idx}
+                        className="relative w-14 h-14 border rounded-xl overflow-hidden bg-white cursor-pointer flex-shrink-0"
+                        onClick={() => setPreviewImageUrl(photo.url)}
+                      >
                         <img src={photo.url} className="w-full h-full object-cover" />
                       </div>
                     ))}
@@ -1119,79 +1146,315 @@ export default function PatientsPage() {
           )}
         </div>
 
-        {/* 3열: 우측 통계 */}
-        <div className="lg:col-span-3 bg-white rounded-3xl shadow-sm border border-slate-200 flex flex-col overflow-hidden p-2.5 justify-between gap-1.5">
+        {/* 3열: 상담 + 해당 날짜 판매 내역 통합 타임라인 (대폭 확대) */}
+        <div className="lg:col-span-6 bg-white rounded-3xl shadow-sm border border-slate-200 flex flex-col overflow-hidden p-4 space-y-3">
+          {selectedPatient ? (
+            <>
+              <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-100 pb-2.5 flex-shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                    📋 {selectedPatient.name} 상담·판매 타임라인
+                  </h3>
+                  <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md whitespace-nowrap">
+                    상담 {selectedPatientStats.pConsults.length} · 판매 {selectedPatientStats.pSales.length}
+                  </span>
+                </div>
 
-          <div className="flex flex-col flex-1 min-h-0 space-y-1">
-            <div className="flex justify-between items-center flex-shrink-0 px-0.5">
-              <h3 className="text-[11px] font-extrabold text-slate-900">🏆 전체 누적 판매 TOP 10</h3>
-              <span className="text-[10px] font-bold text-slate-400">{totalSalesSumAll.toLocaleString()}원</span>
-            </div>
-
-            <div className="flex-1 flex flex-col justify-start gap-[2px] overflow-hidden">
-              {customerSalesRankingAll.slice(0, 10).map((c, idx) => {
-                const percent = Math.round((c.totalAmt / (totalSalesSumAll || 1)) * 100);
-                return (
-                  <div
-                    key={c.key}
-                    onClick={() => handleSelectTopCustomer(c)}
-                    className="px-2 py-[2.5px] bg-slate-50 hover:bg-teal-50/70 rounded-lg border border-slate-100 flex flex-col gap-[2px] cursor-pointer transition"
-                  >
-                    <div className="flex justify-between items-center text-[10.5px] leading-none">
-                      <span className="font-extrabold text-slate-800 truncate max-w-[135px]" title={c.customId ? `${c.name} (${c.customId})` : c.name}>
-                        {idx + 1}. {c.name} <span className="text-[9px] font-bold text-slate-400">({c.count}건)</span>
-                      </span>
-                      <span className="font-black text-[#528771] tabular-nums">{c.totalAmt.toLocaleString()}원</span>
-                    </div>
-                    <div className="w-full bg-slate-200/80 rounded-full h-[2.5px] overflow-hidden">
-                      <div className="bg-[#528771] h-full rounded-full" style={{ width: `${percent}%` }}></div>
-                    </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <div className="flex bg-slate-100 p-0.5 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setTimelineFilter("all")}
+                      className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition ${
+                        timelineFilter === "all"
+                          ? "bg-white text-slate-900 shadow-2xs"
+                          : "text-slate-500 hover:text-slate-700"
+                      }`}
+                    >
+                      전체
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTimelineFilter("consult")}
+                      className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition ${
+                        timelineFilter === "consult"
+                          ? "bg-white text-teal-800 shadow-2xs"
+                          : "text-slate-500 hover:text-slate-700"
+                      }`}
+                    >
+                      상담만
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTimelineFilter("sale")}
+                      className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition ${
+                        timelineFilter === "sale"
+                          ? "bg-white text-emerald-800 shadow-2xs"
+                          : "text-slate-500 hover:text-slate-700"
+                      }`}
+                    >
+                      판매만
+                    </button>
                   </div>
-                );
-              })}
-              {customerSalesRankingAll.length === 0 && (
-                <div className="text-[11px] text-slate-400 text-center py-4">데이터 없음</div>
-              )}
-            </div>
-          </div>
 
-          <hr className="border-slate-100 flex-shrink-0" />
-
-          <div className="flex flex-col flex-1 min-h-0 space-y-1">
-            <div className="flex justify-between items-center flex-shrink-0 px-0.5">
-              <h3 className="text-[11px] font-extrabold text-slate-900">🔥 3개월 누적 판매 TOP 10</h3>
-              <span className="text-[10px] font-bold text-slate-400">{totalSalesSum3Months.toLocaleString()}원</span>
-            </div>
-
-            <div className="flex-1 flex flex-col justify-start gap-[2px] overflow-hidden">
-              {customerSalesRanking3Months.slice(0, 10).map((c, idx) => {
-                const percent = Math.round((c.totalAmt / (totalSalesSum3Months || 1)) * 100);
-                return (
-                  <div
-                    key={c.key}
-                    onClick={() => handleSelectTopCustomer(c)}
-                    className="px-2 py-[2.5px] bg-slate-50 hover:bg-amber-50/70 rounded-lg border border-slate-100 flex flex-col gap-[2px] cursor-pointer transition"
+                  <button
+                    type="button"
+                    onClick={() => setTimelineSortOrder(prev => (prev === "desc" ? "asc" : "desc"))}
+                    className="px-2.5 py-1 bg-white border border-slate-200 rounded-xl text-[10.5px] font-bold text-slate-700 hover:bg-slate-50 transition whitespace-nowrap"
                   >
-                    <div className="flex justify-between items-center text-[10.5px] leading-none">
-                      <span className="font-extrabold text-slate-800 truncate max-w-[135px]" title={c.customId ? `${c.name} (${c.customId})` : c.name}>
-                        {idx + 1}. {c.name} <span className="text-[9px] font-bold text-slate-400">({c.count}건)</span>
-                      </span>
-                      <span className="font-black text-amber-700 tabular-nums">{c.totalAmt.toLocaleString()}원</span>
-                    </div>
-                    <div className="w-full bg-slate-200/80 rounded-full h-[2.5px] overflow-hidden">
-                      <div className="bg-amber-600 h-full rounded-full" style={{ width: `${percent}%` }}></div>
-                    </div>
-                  </div>
-                );
-              })}
-              {customerSalesRanking3Months.length === 0 && (
-                <div className="text-[11px] text-slate-400 text-center py-4">데이터 없음</div>
-              )}
-            </div>
-          </div>
+                    {timelineSortOrder === "desc" ? "최신순 ↓" : "과거순 ↑"}
+                  </button>
 
+                  {selectedPatientStats.pConsults.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setHistoryModalPatient(selectedPatient)}
+                      className="text-[10.5px] font-bold text-teal-800 hover:underline px-1 whitespace-nowrap"
+                    >
+                      모달로 보기 →
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto pr-1.5 space-y-3 hide-scrollbar">
+                {timelineGroups.length === 0 ? (
+                  <div className="h-full flex items-center justify-center text-slate-400 text-xs font-semibold py-16">
+                    표시할 상담·판매 기록이 없습니다.
+                  </div>
+                ) : (
+                  timelineGroups.map(group => {
+                    const daySalesTotal = group.sales.reduce(
+                      (sum, s) => sum + (s.computed_amount ?? getSaleAmount(s)),
+                      0
+                    );
+                    const hasBoth = group.consults.length > 0 && group.sales.length > 0;
+
+                    return (
+                      <div
+                        key={group.date}
+                        className={`rounded-2xl border p-3 space-y-2.5 ${
+                          hasBoth
+                            ? "border-teal-200 bg-teal-50/20"
+                            : "border-slate-200 bg-slate-50/40"
+                        }`}
+                      >
+                        {/* 날짜 헤더 */}
+                        <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-200/70 pb-1.5">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`w-2 h-2 rounded-full ${
+                                group.consults.length > 0 ? "bg-[#528771]" : "bg-amber-500"
+                              }`}
+                            />
+                            <span className="text-[13px] font-extrabold text-slate-900 tabular-nums">
+                              {group.date}
+                            </span>
+                            {hasBoth && (
+                              <span className="text-[9.5px] font-extrabold text-teal-800 bg-teal-100/80 border border-teal-200 px-1.5 py-0.5 rounded-md">
+                                상담·판매 동시 기록
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 text-[10px] font-bold">
+                            {group.consults.length > 0 && (
+                              <span className="text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded-md">
+                                상담 {group.consults.length}건
+                              </span>
+                            )}
+                            {group.sales.length > 0 && (
+                              <span className="text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md tabular-nums">
+                                판매 {group.sales.length}건 · {daySalesTotal.toLocaleString()}원
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* 해당 날짜 상담 내역 */}
+                        {group.consults.map((c, idx) => {
+                          const isFamilyRecord =
+                            c.patient_id && String(c.patient_id) !== String(selectedPatient.id);
+                          const ownerName = isFamilyRecord
+                            ? patientNameById.get(String(c.patient_id)) || ""
+                            : "";
+
+                          return (
+                            <div
+                              key={c.id || `c-${idx}`}
+                              className="bg-white border border-slate-200 rounded-xl p-3 space-y-2 shadow-2xs"
+                            >
+                              <div className="flex flex-wrap justify-between items-start gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+                                  <span className="text-[9.5px] font-extrabold text-teal-900 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded-md flex-shrink-0">
+                                    상담
+                                  </span>
+                                  {ownerName && (
+                                    <span className="text-[9.5px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded-md flex-shrink-0">
+                                      {ownerName}
+                                    </span>
+                                  )}
+                                  {c.symptoms && (
+                                    <span className="text-[12.5px] font-extrabold text-slate-900 break-words">
+                                      {c.symptoms}
+                                    </span>
+                                  )}
+                                  {c.digestion_stool && (
+                                    <span className="text-[10.5px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-md">
+                                      설진: {c.digestion_stool}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-2 flex-shrink-0">
+                                  {Number(c.amount) > 0 && (
+                                    <span className="text-[11px] font-extrabold text-purple-800 tabular-nums">
+                                      {Number(c.amount).toLocaleString()}원
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleNavigateToConsultation(c)}
+                                    className="px-2 py-0.5 bg-slate-100 hover:bg-teal-600 text-slate-600 hover:text-white rounded-md text-[10px] font-bold transition whitespace-nowrap"
+                                  >
+                                    상세/수정 →
+                                  </button>
+                                </div>
+                              </div>
+
+                              {c.symptom_detail && (
+                                <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-100 text-[12px] font-medium text-slate-800 whitespace-pre-line leading-relaxed select-text">
+                                  {c.symptom_detail}
+                                </div>
+                              )}
+
+                              {c.prescription && (
+                                <div className="p-2.5 bg-teal-50/70 rounded-lg border border-teal-200/80 text-[11.5px] font-bold text-teal-950 whitespace-pre-line leading-relaxed select-text">
+                                  <span className="text-[10px] font-extrabold text-teal-700 mr-1.5">처방</span>
+                                  {c.prescription}
+                                </div>
+                              )}
+
+                              {(c.consult_memo || c.follow_up) && (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                  {c.consult_memo && (
+                                    <div className="p-2 bg-slate-50 rounded-lg border border-slate-100 text-[11px] text-slate-700 whitespace-pre-line leading-relaxed select-text">
+                                      <strong className="text-slate-900 mr-1">코멘트:</strong>
+                                      {c.consult_memo}
+                                    </div>
+                                  )}
+                                  {c.follow_up && (
+                                    <div className="p-2 bg-purple-50/60 rounded-lg border border-purple-200/60 text-[11px] text-purple-900 whitespace-pre-line leading-relaxed select-text">
+                                      <strong className="text-purple-800 mr-1">추후관리:</strong>
+                                      {c.follow_up}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {c.display_image_urls && c.display_image_urls.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                  {c.display_image_urls.map((url: string, imgIdx: number) => (
+                                    <div
+                                      key={imgIdx}
+                                      onClick={() => setPreviewImageUrl(url)}
+                                      className="w-16 h-16 rounded-lg overflow-hidden border border-slate-200 bg-slate-50 cursor-pointer hover:opacity-90 transition"
+                                    >
+                                      <img src={url} className="w-full h-full object-cover" />
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {/* 해당 날짜 판매 내역 */}
+                        {group.sales.map((s, idx) => {
+                          const saleAmt = s.computed_amount ?? getSaleAmount(s);
+                          const isFamilySale = s.patient_id
+                            ? String(s.patient_id) !== String(selectedPatient.id)
+                            : (s.patient_name || "").trim() !== "" &&
+                              (s.patient_name || "").trim() !== (selectedPatient.name || "").trim();
+                          const saleOwnerName = isFamilySale
+                            ? patientNameById.get(String(s.patient_id)) || s.patient_name || ""
+                            : "";
+
+                          return (
+                            <div
+                              key={s.id || `s-${idx}`}
+                              className="bg-emerald-50/50 border border-emerald-200/90 rounded-xl p-3 space-y-1.5"
+                            >
+                              <div className="flex flex-wrap justify-between items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[9.5px] font-extrabold text-emerald-900 bg-emerald-100 border border-emerald-300 px-1.5 py-0.5 rounded-md">
+                                    판매
+                                  </span>
+                                  {saleOwnerName && (
+                                    <span className="text-[9.5px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded-md">
+                                      {saleOwnerName}
+                                    </span>
+                                  )}
+                                  {s.payment_method && (
+                                    <span className="text-[10px] font-bold text-slate-600 bg-white border border-slate-200 px-1.5 py-0.5 rounded-md">
+                                      {s.payment_method}
+                                    </span>
+                                  )}
+                                  {s.feedback_day && (
+                                    <span className="text-[10px] font-bold text-teal-700 bg-white border border-teal-200 px-1.5 py-0.5 rounded-md">
+                                      +{s.feedback_day}일 피드백
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[12.5px] font-black text-[#2e5e49] tabular-nums">
+                                  {saleAmt.toLocaleString()}원
+                                </span>
+                              </div>
+
+                              {Array.isArray(s.items) && s.items.length > 0 && (
+                                <div className="bg-white/90 rounded-lg border border-emerald-100 px-2.5 py-1.5 space-y-1">
+                                  {s.items.map((item: any, itemIdx: number) => {
+                                    const unitPrice = Number(item.price) || 0;
+                                    const qty = Number(item.quantity) || 1;
+                                    return (
+                                      <div
+                                        key={itemIdx}
+                                        className="flex justify-between items-center gap-2 text-[11px]"
+                                      >
+                                        <span className="font-extrabold text-slate-800">{item.name}</span>
+                                        <span className="text-slate-500 tabular-nums whitespace-nowrap">
+                                          {unitPrice.toLocaleString()}원 ×{" "}
+                                          <strong className="text-teal-800">{qty}</strong> ={" "}
+                                          <strong className="text-slate-900">
+                                            {Math.round(unitPrice * qty).toLocaleString()}원
+                                          </strong>
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              {s.memo && (
+                                <div className="text-[11px] font-semibold text-slate-700 whitespace-pre-line pt-0.5">
+                                  <strong className="text-slate-900 mr-1">메모:</strong>
+                                  {s.memo}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="flex-1 flex items-center justify-center text-slate-400 text-xs font-semibold">
+              좌측에서 고객을 선택하면 상담 및 판매 타임라인이 한눈에 표시됩니다.
+            </div>
+          )}
         </div>
-
       </div>
 
       {/* =========================================================================
@@ -1357,7 +1620,9 @@ export default function PatientsPage() {
                   <strong className="text-blue-600">파란색</strong>: 하한 미만
                 </span>
                 <span className="text-slate-400">
-                  · 기준치 표기법: <code className="text-slate-600">&lt;150</code>, <code className="text-slate-600">&gt;60</code>, <code className="text-slate-600">3-7</code>
+                  · 기준치 표기법: <code className="text-slate-600">&lt;150</code>,{" "}
+                  <code className="text-slate-600">&gt;60</code>,{" "}
+                  <code className="text-slate-600">3-7</code>
                 </span>
               </div>
               <button
@@ -1415,7 +1680,10 @@ export default function PatientsPage() {
 
                 <div className="col-span-8 relative">
                   <label className="block font-bold text-slate-700 mb-1">
-                    검사항목 추가 <span className="text-[10px] font-normal text-slate-400">(검색 후 Tab / ↑↓ 이동, Enter 선택)</span>
+                    검사항목 추가{" "}
+                    <span className="text-[10px] font-normal text-slate-400">
+                      (검색 후 Tab / ↑↓ 이동, Enter 선택)
+                    </span>
                   </label>
                   <input
                     ref={labItemSearchInputRef}
@@ -1534,7 +1802,9 @@ export default function PatientsPage() {
                                     }
                                   }
                                 }}
-                                className={`w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-[#528771] ${getLabValueColorClass(status)}`}
+                                className={`w-full px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-[#528771] ${getLabValueColorClass(
+                                  status
+                                )}`}
                               />
                             </td>
                             <td className="py-1.5 px-2 text-center">
@@ -1591,30 +1861,48 @@ export default function PatientsPage() {
         </div>
       )}
 
-      {/* 신규 고객 등록 및 수정 모달 */}
+      {/* 신규 고객 등록 및 수정 모달 (요청 순서 반영) */}
       {isModalOpen && (
-        <div onClick={() => setIsModalOpen(false)} className="fixed inset-0 z-[120] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer">
-          <div className="bg-white w-full max-w-lg rounded-3xl p-5 shadow-2xl border border-slate-200 flex flex-col space-y-3 cursor-default" onClick={e => e.stopPropagation()}>
+        <div
+          onClick={() => setIsModalOpen(false)}
+          className="fixed inset-0 z-[120] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer"
+        >
+          <div
+            className="bg-white w-full max-w-xl rounded-3xl p-5 shadow-2xl border border-slate-200 flex flex-col space-y-3 cursor-default"
+            onClick={e => e.stopPropagation()}
+          >
             <div className="flex justify-between items-center border-b pb-2.5">
-              <h3 className="text-sm font-extrabold text-slate-900">{editingPatientId ? "👥 고객 정보 수정" : "➕ 신규 고객 등록"}</h3>
-              <button onClick={() => setIsModalOpen(false)} className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-600 hover:bg-slate-200">✕</button>
+              <h3 className="text-sm font-extrabold text-slate-900">
+                {editingPatientId ? "👥 고객 정보 수정" : "➕ 신규 고객 등록"}
+              </h3>
+              <button
+                onClick={() => setIsModalOpen(false)}
+                className="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-600 hover:bg-slate-200"
+              >
+                ✕
+              </button>
             </div>
             <form onSubmit={handleSubmit} className="space-y-2.5 text-xs">
-              <div className="grid grid-cols-2 gap-2">
+              {/* 1행: 이름 / 아이디 / 대표 고객 연결 */}
+              <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">이름 *</label>
-                  <input type="text" value={name} onChange={(e) => setName(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold" required />
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold focus:outline-none focus:border-[#528771]"
+                    required
+                  />
                 </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">전화번호</label>
-                  <input type="text" placeholder="010-0000-0000" value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold" />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">아이디</label>
-                  <input type="text" value={customId} onChange={(e) => setCustomId(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold" />
+                  <input
+                    type="text"
+                    value={customId}
+                    onChange={(e) => setCustomId(e.target.value)}
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold focus:outline-none focus:border-[#528771]"
+                  />
                 </div>
                 <div className="relative">
                   <label className="block font-bold text-teal-800 mb-1">대표 고객 연결</label>
@@ -1626,59 +1914,148 @@ export default function PatientsPage() {
                     className="w-full p-2 bg-teal-50/50 border border-teal-100 rounded-xl font-semibold focus:outline-none focus:border-[#528771]"
                   />
                   {representativeId && (
-                    <div className="mt-1 flex items-center justify-between bg-teal-50 px-2.5 py-1 rounded-lg border border-teal-200 text-[11px]">
-                      <span className="font-bold text-teal-900">선택: {patients.find(p => p.id === representativeId)?.name}</span>
-                      <button type="button" onClick={() => { setRepresentativeId(""); setRepSearch(""); }} className="text-red-500 font-bold hover:underline">해제</button>
+                    <div className="mt-1 flex items-center justify-between bg-teal-50 px-2 py-1 rounded-lg border border-teal-200 text-[10px] gap-1">
+                      <span className="font-bold text-teal-900 truncate">
+                        선택: {patients.find(p => p.id === representativeId)?.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRepresentativeId("");
+                          setRepSearch("");
+                        }}
+                        className="text-red-500 font-bold hover:underline flex-shrink-0"
+                      >
+                        해제
+                      </button>
                     </div>
                   )}
                   {repSearch && !representativeId && (
                     <div className="absolute z-30 w-full max-h-36 overflow-y-auto border border-slate-200 rounded-xl bg-white shadow-xl mt-1">
-                      {patients.filter(p => p.id !== editingPatientId && p.name.includes(repSearch)).map(p => (
-                        <div key={p.id} onClick={() => { setRepresentativeId(p.id); setRepSearch(p.name); }}
-                          className="p-2 hover:bg-teal-50 cursor-pointer flex justify-between items-center border-b border-slate-100 last:border-none"
-                        >
-                          <span className="font-extrabold text-slate-900">{p.name}</span>
-                          <span className="font-bold text-slate-400 text-[10px]">{p.custom_id || ""}</span>
-                        </div>
-                      ))}
+                      {patients
+                        .filter(
+                          p =>
+                            p.id !== editingPatientId &&
+                            (p.name?.includes(repSearch) ||
+                              p.custom_id?.toLowerCase().includes(repSearch.toLowerCase()))
+                        )
+                        .map(p => (
+                          <div
+                            key={p.id}
+                            onClick={() => {
+                              setRepresentativeId(p.id);
+                              setRepSearch(p.name);
+                            }}
+                            className="p-2 hover:bg-teal-50 cursor-pointer flex justify-between items-center border-b border-slate-100 last:border-none"
+                          >
+                            <span className="font-extrabold text-slate-900 truncate">{p.name}</span>
+                            <span className="font-bold text-slate-400 text-[10px] flex-shrink-0 ml-1">
+                              {p.custom_id || ""}
+                            </span>
+                          </div>
+                        ))}
                     </div>
                   )}
                 </div>
               </div>
 
+              {/* 2행: 성별 / 출생 연도 / 체질 */}
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">성별</label>
-                  <select value={gender} onChange={(e) => setGender(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold"><option value="남">남</option><option value="여">여</option></select>
+                  <select
+                    value={gender}
+                    onChange={(e) => setGender(e.target.value)}
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold focus:outline-none focus:border-[#528771]"
+                  >
+                    <option value="남">남</option>
+                    <option value="여">여</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">출생 연도</label>
-                  <input type="number" value={birthYear} onChange={(e) => setBirthYear(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold" />
+                  <input
+                    type="number"
+                    value={birthYear}
+                    onChange={(e) => setBirthYear(e.target.value)}
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold focus:outline-none focus:border-[#528771]"
+                  />
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">체질</label>
-                  <select value={bodyType} onChange={(e) => setBodyType(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold">{CONSTITUTION_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}</select>
+                  <select
+                    value={bodyType}
+                    onChange={(e) => setBodyType(e.target.value)}
+                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold focus:outline-none focus:border-[#528771]"
+                  >
+                    {CONSTITUTION_OPTIONS.map(opt => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
+              {/* 3행: 전화번호 */}
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">전화번호</label>
+                <input
+                  type="text"
+                  placeholder="010-0000-0000"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold focus:outline-none focus:border-[#528771]"
+                />
+              </div>
+
+              {/* 4행: 주소 */}
               <div>
                 <label className="block font-bold text-slate-700 mb-1">주소</label>
-                <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold" />
+                <input
+                  type="text"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold focus:outline-none focus:border-[#528771]"
+                />
               </div>
 
+              {/* 5행: 분류 태그 */}
               <div>
                 <label className="block font-bold text-slate-700 mb-1">분류 태그 (쉼표로 구분)</label>
-                <input type="text" value={tagsInput} onChange={(e) => setTagsInput(e.target.value)} className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold" />
+                <input
+                  type="text"
+                  value={tagsInput}
+                  onChange={(e) => setTagsInput(e.target.value)}
+                  className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold focus:outline-none focus:border-[#528771]"
+                />
               </div>
 
+              {/* 6행: 메모 */}
               <div>
                 <label className="block font-bold text-teal-800 mb-1">메모</label>
-                <textarea value={memo} onChange={(e) => setMemo(e.target.value)} rows={2} className="w-full p-2 bg-teal-50/50 border border-teal-100 rounded-xl text-xs font-semibold resize-none" />
+                <textarea
+                  value={memo}
+                  onChange={(e) => setMemo(e.target.value)}
+                  rows={2}
+                  className="w-full p-2 bg-teal-50/50 border border-teal-100 rounded-xl text-xs font-semibold resize-none focus:outline-none focus:border-[#528771]"
+                />
               </div>
 
               <div className="flex justify-end gap-2 pt-2 border-t">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="px-3.5 py-2 bg-slate-100 text-slate-700 font-bold rounded-xl hover:bg-slate-200 transition">취소</button>
-                <button type="submit" className="px-4 py-2 bg-[#528771] text-white font-bold rounded-xl hover:bg-[#3d6856] transition shadow-sm">저장하기</button>
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="px-3.5 py-2 bg-slate-100 text-slate-700 font-bold rounded-xl hover:bg-slate-200 transition"
+                >
+                  취소
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-[#528771] text-white font-bold rounded-xl hover:bg-[#3d6856] transition shadow-sm"
+                >
+                  저장하기
+                </button>
               </div>
             </form>
           </div>
@@ -1687,63 +2064,107 @@ export default function PatientsPage() {
 
       {/* 전체 상담 기록 모달 */}
       {historyModalPatient && (
-        <div onClick={() => setHistoryModalPatient(null)} className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer">
-          <div className="bg-white w-full max-w-3xl max-h-[85vh] rounded-3xl p-6 shadow-2xl border border-slate-200 flex flex-col space-y-4 cursor-default" onClick={e => e.stopPropagation()}>
+        <div
+          onClick={() => setHistoryModalPatient(null)}
+          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer"
+        >
+          <div
+            className="bg-white w-full max-w-3xl max-h-[85vh] rounded-3xl p-6 shadow-2xl border border-slate-200 flex flex-col space-y-4 cursor-default"
+            onClick={e => e.stopPropagation()}
+          >
             <div className="flex justify-between items-center border-b pb-3">
-              <h3 className="text-lg font-bold text-slate-900">📂 {historyModalPatient.name} 님의 전체 상담 기록</h3>
-              <span className="text-[11px] font-semibold text-slate-400">기록을 클릭하면 상담 기록 조회 화면으로 이동합니다</span>
+              <h3 className="text-lg font-bold text-slate-900">
+                📂 {historyModalPatient.name} 님의 전체 상담 기록
+              </h3>
+              <span className="text-[11px] font-semibold text-slate-400">
+                기록을 클릭하면 상담 기록 조회 화면으로 이동합니다
+              </span>
             </div>
             <div className="flex-1 overflow-y-auto space-y-4 pr-1">
               {consultations.filter(c => c.patient_id === historyModalPatient.id).length === 0 ? (
                 <div className="text-center py-12 text-slate-400 text-sm">작성된 상담 기록이 없습니다.</div>
               ) : (
-                consultations.filter(c => c.patient_id === historyModalPatient.id).map((c, idx) => (
-                  <div
-                    key={c.id || idx}
-                    onClick={() => handleNavigateToConsultation(c)}
-                    className="p-4 bg-white hover:bg-teal-50/50 border border-slate-200 hover:border-teal-400 rounded-2xl shadow-xs space-y-3 text-xs cursor-pointer transition group"
-                  >
-                    <div className="flex justify-between items-center border-b border-slate-100 pb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-900 text-sm">{c.consultation_date || c.created_at.split("T")[0]}</span>
-                        <span className="text-[10px] font-bold text-teal-700 opacity-0 group-hover:opacity-100 transition">상담 기록 조회로 이동 →</span>
-                      </div>
-                      {c.amount && <span className="font-extrabold text-purple-800 text-sm">{c.amount.toLocaleString()}원</span>}
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-4 items-start">
-                      <div className="flex-1 space-y-2 min-w-0 w-full">
-                        <div className="flex flex-wrap gap-x-4 text-sm font-bold text-slate-800 mb-2">
-                          {c.symptoms && <div>{c.symptoms}</div>}
-                          {c.prescription && <div className="text-teal-700">{c.prescription}</div>}
+                consultations
+                  .filter(c => c.patient_id === historyModalPatient.id)
+                  .map((c, idx) => (
+                    <div
+                      key={c.id || idx}
+                      onClick={() => handleNavigateToConsultation(c)}
+                      className="p-4 bg-white hover:bg-teal-50/50 border border-slate-200 hover:border-teal-400 rounded-2xl shadow-xs space-y-3 text-xs cursor-pointer transition group"
+                    >
+                      <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-slate-900 text-sm">
+                            {c.consultation_date || c.created_at.split("T")[0]}
+                          </span>
+                          <span className="text-[10px] font-bold text-teal-700 opacity-0 group-hover:opacity-100 transition">
+                            상담 기록 조회로 이동 →
+                          </span>
                         </div>
-                        {c.symptom_detail && (
-                          <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-slate-700 whitespace-pre-line leading-relaxed"><strong className="text-slate-900 block mb-1">증상 상세:</strong>{c.symptom_detail}</div>
+                        {Number(c.amount) > 0 && (
+                          <span className="font-extrabold text-purple-800 text-sm">
+                            {Number(c.amount).toLocaleString()}원
+                          </span>
                         )}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          {c.consult_memo && (
-                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-slate-700 whitespace-pre-line leading-relaxed"><strong className="text-slate-900 block mb-1">코멘트:</strong>{c.consult_memo}</div>
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-4 items-start">
+                        <div className="flex-1 space-y-2 min-w-0 w-full">
+                          <div className="flex flex-wrap gap-x-4 text-sm font-bold text-slate-800 mb-2">
+                            {c.symptoms && <div>{c.symptoms}</div>}
+                            {c.prescription && <div className="text-teal-700">{c.prescription}</div>}
+                          </div>
+                          {c.symptom_detail && (
+                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-slate-700 whitespace-pre-line leading-relaxed">
+                              <strong className="text-slate-900 block mb-1">증상 상세:</strong>
+                              {c.symptom_detail}
+                            </div>
                           )}
-                          {c.follow_up && (
-                            <div className="p-3 bg-purple-50/60 rounded-xl border border-purple-200/60 text-purple-900 whitespace-pre-line leading-relaxed"><strong className="text-purple-800 block mb-1">추후관리:</strong>{c.follow_up}</div>
-                          )}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {c.consult_memo && (
+                              <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-slate-700 whitespace-pre-line leading-relaxed">
+                                <strong className="text-slate-900 block mb-1">코멘트:</strong>
+                                {c.consult_memo}
+                              </div>
+                            )}
+                            {c.follow_up && (
+                              <div className="p-3 bg-purple-50/60 rounded-xl border border-purple-200/60 text-purple-900 whitespace-pre-line leading-relaxed">
+                                <strong className="text-purple-800 block mb-1">추후관리:</strong>
+                                {c.follow_up}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                ))
+                  ))
               )}
             </div>
-            <div className="flex justify-end pt-2 border-t"><button onClick={() => setHistoryModalPatient(null)} className="px-5 py-2.5 bg-slate-900 text-white rounded-xl font-bold text-sm hover:bg-slate-800">닫기</button></div>
+            <div className="flex justify-end pt-2 border-t">
+              <button
+                onClick={() => setHistoryModalPatient(null)}
+                className="px-5 py-2.5 bg-slate-900 text-white rounded-xl font-bold text-sm hover:bg-slate-800"
+              >
+                닫기
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* 전체 판매 기록 모달 */}
       {salesHistoryModalPatient && (
-        <div onClick={() => setSalesHistoryModalPatient(null)} className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer">
-          <div className="bg-white w-full max-w-3xl max-h-[85vh] rounded-3xl p-6 shadow-2xl border border-slate-200 flex flex-col space-y-4 cursor-default" onClick={e => e.stopPropagation()}>
+        <div
+          onClick={() => setSalesHistoryModalPatient(null)}
+          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer"
+        >
+          <div
+            className="bg-white w-full max-w-3xl max-h-[85vh] rounded-3xl p-6 shadow-2xl border border-slate-200 flex flex-col space-y-4 cursor-default"
+            onClick={e => e.stopPropagation()}
+          >
             <div className="flex flex-wrap justify-between items-center border-b pb-3 gap-2">
-              <h3 className="text-lg font-bold text-slate-900">🛍️ {salesHistoryModalPatient.name} 님의 전체 판매 기록</h3>
+              <h3 className="text-lg font-bold text-slate-900">
+                🛍️ {salesHistoryModalPatient.name} 님의 전체 판매 기록
+              </h3>
               <span className="text-xs font-extrabold text-[#528771] bg-teal-50 border border-teal-200 px-2.5 py-0.5 rounded-lg">
                 총 {salesModalStats.pSales.length}건 · {salesModalStats.totalAmount.toLocaleString()}원
               </span>
@@ -1761,14 +2182,18 @@ export default function PatientsPage() {
                     >
                       <div className="flex justify-between items-center border-b border-slate-100 pb-2">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-900 text-sm">{s.sale_date_str || s.sale_date}</span>
+                          <span className="font-bold text-slate-900 text-sm">
+                            {s.sale_date_str || s.sale_date}
+                          </span>
                           {s.payment_method && (
                             <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
                               {s.payment_method}
                             </span>
                           )}
                         </div>
-                        <span className="font-extrabold text-[#528771] text-sm">{saleAmt.toLocaleString()}원</span>
+                        <span className="font-extrabold text-[#528771] text-sm">
+                          {saleAmt.toLocaleString()}원
+                        </span>
                       </div>
 
                       {Array.isArray(s.items) && s.items.length > 0 && (
@@ -1784,7 +2209,9 @@ export default function PatientsPage() {
                                   <span>×</span>
                                   <span className="font-extrabold text-teal-800">{qty}</span>
                                   <span>=</span>
-                                  <span className="font-extrabold text-slate-900">{(unitPrice * qty).toLocaleString()}원</span>
+                                  <span className="font-extrabold text-slate-900">
+                                    {Math.round(unitPrice * qty).toLocaleString()}원
+                                  </span>
                                 </div>
                               </div>
                             );
@@ -1794,7 +2221,8 @@ export default function PatientsPage() {
 
                       {s.memo && (
                         <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-slate-700 whitespace-pre-line leading-relaxed">
-                          <strong className="text-slate-900 mr-1.5">메모:</strong>{s.memo}
+                          <strong className="text-slate-900 mr-1.5">메모:</strong>
+                          {s.memo}
                         </div>
                       )}
                     </div>
@@ -1802,48 +2230,96 @@ export default function PatientsPage() {
                 })
               )}
             </div>
-            <div className="flex justify-end pt-2 border-t"><button onClick={() => setSalesHistoryModalPatient(null)} className="px-5 py-2.5 bg-slate-900 text-white rounded-xl font-bold text-sm hover:bg-slate-800">닫기</button></div>
+            <div className="flex justify-end pt-2 border-t">
+              <button
+                onClick={() => setSalesHistoryModalPatient(null)}
+                className="px-5 py-2.5 bg-slate-900 text-white rounded-xl font-bold text-sm hover:bg-slate-800"
+              >
+                닫기
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* 사진 모아보기 모달 */}
       {photosModalPatient && (
-        <div onClick={() => setPhotosModalPatient(null)} className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer">
-          <div className="bg-white w-[94vw] max-w-6xl h-[90vh] max-h-[90vh] rounded-3xl p-6 sm:p-7 shadow-2xl border border-slate-200 flex flex-col space-y-4 cursor-default" onClick={e => e.stopPropagation()}>
+        <div
+          onClick={() => setPhotosModalPatient(null)}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer"
+        >
+          <div
+            className="bg-white w-[94vw] max-w-6xl h-[90vh] max-h-[90vh] rounded-3xl p-6 sm:p-7 shadow-2xl border border-slate-200 flex flex-col space-y-4 cursor-default"
+            onClick={e => e.stopPropagation()}
+          >
             <div className="flex justify-between items-center border-b pb-3.5 shrink-0">
-              <h3 className="text-lg font-extrabold text-slate-900">📸 {photosModalPatient.name} 님의 사진 모아보기 ({selectedPatientAllPhotos.length}장)</h3>
-              <button onClick={() => setPhotosModalPatient(null)} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-600 hover:bg-slate-200 text-sm">✕</button>
+              <h3 className="text-lg font-extrabold text-slate-900">
+                📸 {photosModalPatient.name} 님의 사진 모아보기 ({selectedPatientAllPhotos.length}장)
+              </h3>
+              <button
+                onClick={() => setPhotosModalPatient(null)}
+                className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-600 hover:bg-slate-200 text-sm"
+              >
+                ✕
+              </button>
             </div>
             <div className="flex-1 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-7 content-start pr-1">
               {selectedPatientAllPhotos.length === 0 ? (
-                <div className="col-span-full text-center py-12 text-slate-400 text-sm">등록된 사진이 없습니다.</div>
+                <div className="col-span-full text-center py-12 text-slate-400 text-sm">
+                  등록된 사진이 없습니다.
+                </div>
               ) : (
                 selectedPatientAllPhotos.map((photo: any, idx: number) => (
                   <div key={idx} className="flex flex-col gap-2">
-                    <div className="relative aspect-square border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 cursor-pointer shadow-sm group" onClick={() => setPreviewImageUrl(photo.url)}>
-                      <img src={photo.url} className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                    <div
+                      className="relative aspect-square border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 cursor-pointer shadow-sm group"
+                      onClick={() => setPreviewImageUrl(photo.url)}
+                    >
+                      <img
+                        src={photo.url}
+                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                      />
                     </div>
                     <div className="text-center text-xs leading-snug flex flex-col">
                       <span className="font-extrabold text-slate-800">{photo.date}</span>
-                      <span className="font-semibold text-teal-700 truncate px-1" title={photo.prescription}>{photo.prescription || "-"}</span>
+                      <span className="font-semibold text-teal-700 truncate px-1" title={photo.prescription}>
+                        {photo.prescription || "-"}
+                      </span>
                     </div>
                   </div>
                 ))
               )}
             </div>
-            <div className="flex justify-end pt-3 border-t shrink-0"><button onClick={() => setPhotosModalPatient(null)} className="px-6 py-2.5 bg-slate-900 text-white rounded-xl font-bold text-sm hover:bg-slate-800">닫기</button></div>
+            <div className="flex justify-end pt-3 border-t shrink-0">
+              <button
+                onClick={() => setPhotosModalPatient(null)}
+                className="px-6 py-2.5 bg-slate-900 text-white rounded-xl font-bold text-sm hover:bg-slate-800"
+              >
+                닫기
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {previewImageUrl && (
-        <div onClick={() => setPreviewImageUrl(null)} className="fixed inset-0 z-[150] bg-slate-950/85 flex items-center justify-center p-4 cursor-pointer">
-          <img src={previewImageUrl} className="w-[92vw] h-[90vh] object-contain rounded-xl shadow-2xl" onClick={(e) => e.stopPropagation()} />
-          <button onClick={() => setPreviewImageUrl(null)} className="absolute top-5 right-5 text-white bg-slate-800/90 hover:bg-slate-700 w-11 h-11 rounded-full font-bold text-base">✕</button>
+        <div
+          onClick={() => setPreviewImageUrl(null)}
+          className="fixed inset-0 z-[150] bg-slate-950/85 flex items-center justify-center p-4 cursor-pointer"
+        >
+          <img
+            src={previewImageUrl}
+            className="w-[92vw] h-[90vh] object-contain rounded-xl shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          />
+          <button
+            onClick={() => setPreviewImageUrl(null)}
+            className="absolute top-5 right-5 text-white bg-slate-800/90 hover:bg-slate-700 w-11 h-11 rounded-full font-bold text-base"
+          >
+            ✕
+          </button>
         </div>
       )}
-
     </div>
   );
 }
