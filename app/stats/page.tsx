@@ -315,3 +315,875 @@ export default function StatsPage() {
   };
 
   // 막대 및 점·선 SVG 차트 렌더링
+  const renderSVGChart = (type: "consult" | "sales") => {
+    const rawMax = Math.max(...monthlyChartData.map(d => (type === "consult" ? d.consultCount : d.sales)), 1);
+
+    let displayMax = rawMax;
+    let yTicks: number[] = [];
+
+    if (type === "sales") {
+      const step = 10000000;
+      displayMax = Math.ceil(rawMax / step) * step;
+      if (displayMax === 0) displayMax = step;
+
+      for (let i = displayMax; i >= 0; i -= step) {
+        yTicks.push(i);
+      }
+    } else {
+      displayMax = Math.ceil(rawMax / 2) * 2;
+      yTicks = [displayMax, displayMax / 2, 0];
+    }
+
+    const barColor = type === "consult" ? "#94a3b8" : "#e5e5e5";
+    const barLabelColor = type === "consult" ? "#475569" : "#57534e";
+    const lineColor = type === "consult" ? "#334155" : "#78350f";
+
+    const points = monthlyChartData.map((d, i) => {
+      const x = (i / Math.max(1, monthlyChartData.length - 1)) * 100;
+      const rawRate = type === "consult" ? d.consultRateVal : d.sRate;
+      const clampedRate = Math.max(-100, Math.min(100, rawRate));
+      const y = 50 - clampedRate / 2;
+      return { x, y, rawRate };
+    });
+
+    const linePathD = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x}% ${p.y}%`).join(" ");
+
+    return (
+      <div className="relative w-full h-[240px] mt-4 select-none">
+        <div className="absolute left-0 top-4 bottom-8 w-11 z-0">
+          {yTicks.map((val, i) => {
+            const yPct = 100 - (val / displayMax) * 100;
+            const text = type === "sales" ? (val === 0 ? "0" : `${val / 10000}만`) : val;
+            return (
+              <span
+                key={`ytick-${i}`}
+                className="absolute right-1 text-[10px] text-slate-400 font-semibold"
+                style={{ top: `calc(${yPct}% - 7px)` }}
+              >
+                {text}
+              </span>
+            );
+          })}
+        </div>
+
+        <div className="absolute right-0 top-4 bottom-8 flex flex-col justify-between text-[10px] text-slate-400 w-8 pl-1 z-0">
+          <span>+100%</span>
+          <span>0%</span>
+          <span>-100%</span>
+        </div>
+
+        <div className="absolute left-12 right-10 top-4 bottom-8 border-b border-slate-200">
+          <svg className="w-full h-full overflow-visible" preserveAspectRatio="none">
+            {yTicks.map((val, i) => {
+              if (val === 0) return null;
+              const yPct = 100 - (val / displayMax) * 100;
+              return (
+                <line
+                  key={`bgline-${i}`}
+                  x1="0"
+                  y1={`${yPct}%`}
+                  x2="100%"
+                  y2={`${yPct}%`}
+                  stroke={yPct === 0 ? "#f1f5f9" : "#e2e8f0"}
+                  strokeDasharray={yPct === 0 ? "0" : "4"}
+                  strokeWidth={yPct === 0 ? "1" : "1.5"}
+                />
+              );
+            })}
+
+            {/* 막대 그래프 */}
+            {monthlyChartData.map((d, i) => {
+              const x = points[i].x;
+              const val = type === "consult" ? d.consultCount : d.sales;
+              const heightPct = (val / displayMax) * 100;
+              const barWidth = 8;
+
+              return (
+                <g key={`bar-${i}`}>
+                  {val > 0 && (
+                    <rect
+                      x={`calc(${x}% - ${barWidth / 2}%)`}
+                      y={`${100 - heightPct}%`}
+                      width={`${barWidth}%`}
+                      height={`${heightPct}%`}
+                      fill={barColor}
+                      rx="3"
+                      className="transition-all duration-300"
+                    />
+                  )}
+                </g>
+              );
+            })}
+
+            {/* 증감률 꺾은선 */}
+            <path
+              d={linePathD}
+              fill="none"
+              stroke={lineColor}
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="transition-all duration-300"
+            />
+
+            {/* 증감률 꼭짓점 원 */}
+            {points.map((p, i) => (
+              <circle
+                key={`circle-${i}`}
+                cx={`${p.x}%`}
+                cy={`${p.y}%`}
+                r="4"
+                fill="#ffffff"
+                stroke={lineColor}
+                strokeWidth="2.5"
+                className="pointer-events-none"
+              />
+            ))}
+
+            {/* 막대그래프 위 상시 수치 라벨 */}
+            {monthlyChartData.map((d, i) => {
+              const x = points[i].x;
+              const val = type === "consult" ? d.consultCount : d.sales;
+              const heightPct = (val / displayMax) * 100;
+              const barTopY = 100 - heightPct;
+
+              return (
+                <text
+                  key={`bar-label-${i}`}
+                  x={`${x}%`}
+                  y={`${barTopY}%`}
+                  dy="-6"
+                  fill={barLabelColor}
+                  fontSize="10"
+                  fontWeight="800"
+                  textAnchor="middle"
+                  style={{
+                    paintOrder: "stroke",
+                    stroke: "#ffffff",
+                    strokeWidth: "3px",
+                    strokeLinejoin: "round",
+                  }}
+                  className="pointer-events-none select-none"
+                >
+                  {formatCompactPointLabel(val, type)}
+                </text>
+              );
+            })}
+
+            {/* 호버 영역 및 상세 툴팁 */}
+            {monthlyChartData.map((d, i) => {
+              const { x, rawRate } = points[i];
+              const val = type === "consult" ? d.consultCount : d.sales;
+              const barWidth = 8;
+
+              return (
+                <g key={`hover-${i}`} className="group cursor-pointer">
+                  <rect
+                    x={`calc(${x}% - ${barWidth}%)`}
+                    y="0"
+                    width={`calc(${barWidth * 2}%)`}
+                    height="100%"
+                    fill="transparent"
+                  />
+                  <g className="opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
+                    <rect
+                      x={`calc(${x}% - 52px)`}
+                      y="calc(-26px)"
+                      width="105"
+                      height="24"
+                      rx="4"
+                      fill="#1e293b"
+                    />
+                    <text
+                      x={`${x}%`}
+                      y="-10"
+                      fill="white"
+                      fontSize="9"
+                      fontWeight="bold"
+                      textAnchor="middle"
+                    >
+                      {val.toLocaleString()}
+                      {type === "consult" ? "건" : "원"} (
+                      {rawRate > 0 ? `+${rawRate.toFixed(0)}%` : `${rawRate.toFixed(0)}%`})
+                    </text>
+                  </g>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+
+        <div className="absolute left-12 right-10 bottom-0 h-6 flex justify-between items-end text-[10px] font-semibold text-slate-400">
+          {monthlyChartData.map((d, idx) => (
+            <span key={idx}>{d.label}</span>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const getFilterClass = (filterStr: string) => {
+    return periodFilter === filterStr
+      ? "bg-slate-700 text-white shadow-md font-bold px-3 py-1.5 rounded-lg text-xs"
+      : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all";
+  };
+
+  const displayedRankingAll = showAllRankingAll
+    ? customerSalesRankingAll
+    : customerSalesRankingAll.slice(0, 10);
+  const displayedRanking3M = showAllRanking3M
+    ? customerSalesRanking3Months
+    : customerSalesRanking3Months.slice(0, 10);
+
+  return (
+    <div className="w-full space-y-6 pb-12 max-w-[1400px] mx-auto bg-slate-50/50 min-h-screen">
+      {/* 상단 헤더 & 탭 전환 */}
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center bg-white px-6 py-5 rounded-2xl shadow-sm border border-slate-200 gap-4">
+        <div>
+          <h1 className="text-xl font-extrabold text-slate-900">📊 통계 및 성과 분석</h1>
+          <p className="text-xs font-semibold text-slate-500 mt-1">
+            {activeTab === "overview"
+              ? "상담 및 판매 데이터를 기반으로 월별 성과와 전월 대비 증감률을 분석합니다."
+              : "대표 고객 기준(연결 가족 합산) 누적 판매 및 최근 3개월 판매 순위를 확인합니다."}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex bg-slate-100 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setActiveTab("overview")}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap ${
+                activeTab === "overview"
+                  ? "bg-white text-teal-900 shadow-sm"
+                  : "text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              월별 성과 분석
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("ranking")}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap ${
+                activeTab === "ranking"
+                  ? "bg-white text-teal-900 shadow-sm"
+                  : "text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              고객별 판매 랭킹
+            </button>
+          </div>
+
+          {activeTab === "overview" && (
+            <div className="flex items-center gap-1.5 text-xs">
+              <button onClick={() => setPeriodFilter("3months")} className={getFilterClass("3months")}>
+                최근 3개월
+              </button>
+              <button onClick={() => setPeriodFilter("6months")} className={getFilterClass("6months")}>
+                최근 6개월
+              </button>
+              <button onClick={() => setPeriodFilter("1year")} className={getFilterClass("1year")}>
+                최근 1년
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 탭 1: 기존 월별 성과 분석 */}
+      {activeTab === "overview" && (
+        <>
+          {/* 요약 카드 (6분할) */}
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
+              <span className="text-xs font-bold text-slate-500 mb-2">총 고객 수</span>
+              <div className="text-xl font-extrabold text-slate-900 mb-2">
+                {patients.length} <span className="text-xs font-bold text-slate-500">명</span>
+              </div>
+              <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
+                전월 대비{" "}
+                <span
+                  className={`px-1.5 py-0.5 rounded ${getRateColor(
+                    patients.length,
+                    patients.length - currentPatients.length
+                  )}`}
+                >
+                  {patientRate}
+                </span>
+              </div>
+            </div>
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
+              <span className="text-xs font-bold text-slate-500 mb-2">이번 달 총 매출</span>
+              <div
+                className="text-xl font-extrabold text-slate-900 mb-2 truncate"
+                title={`${currentSales.toLocaleString()}원`}
+              >
+                {currentSales.toLocaleString()} <span className="text-xs font-bold text-slate-500">원</span>
+              </div>
+              <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
+                전월 대비{" "}
+                <span className={`px-1.5 py-0.5 rounded ${getRateColor(currentSales, prevSales)}`}>
+                  {salesRate}
+                </span>
+              </div>
+            </div>
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
+              <span className="text-xs font-bold text-slate-500 mb-2">이번 달 일평균 매출</span>
+              <div
+                className="text-xl font-extrabold text-slate-900 mb-2 truncate"
+                title={`${dailyAverageSales.toLocaleString()}원`}
+              >
+                {dailyAverageSales.toLocaleString()}{" "}
+                <span className="text-xs font-bold text-slate-500">원</span>
+              </div>
+              <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
+                전월 대비{" "}
+                <span
+                  className={`px-1.5 py-0.5 rounded ${getRateColor(
+                    dailyAverageSales,
+                    prevDailyAverageSales
+                  )}`}
+                >
+                  {dailyAvgRate}
+                </span>
+              </div>
+            </div>
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
+              <span className="text-xs font-bold text-slate-500 mb-2">이번 달 신규 환자</span>
+              <div className="text-xl font-extrabold text-slate-900 mb-2">
+                {currentPatients.length} <span className="text-xs font-bold text-slate-500">명</span>
+              </div>
+              <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
+                전월 대비{" "}
+                <span
+                  className={`px-1.5 py-0.5 rounded ${getRateColor(
+                    currentPatients.length,
+                    prevPatients.length
+                  )}`}
+                >
+                  {newPatientRate}
+                </span>
+              </div>
+            </div>
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
+              <span className="text-xs font-bold text-slate-500 mb-2">이번 달 상담 건수</span>
+              <div className="text-xl font-extrabold text-slate-900 mb-2">
+                {currentConsultations.length}{" "}
+                <span className="text-xs font-bold text-slate-500">건</span>
+              </div>
+              <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
+                전월 대비{" "}
+                <span
+                  className={`px-1.5 py-0.5 rounded ${getRateColor(
+                    currentConsultations.length,
+                    prevConsultations.length
+                  )}`}
+                >
+                  {consultRate}
+                </span>
+              </div>
+            </div>
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
+              <span className="text-xs font-bold text-slate-500 mb-2">이번 달 판매 건수</span>
+              <div className="text-xl font-extrabold text-slate-900 mb-2">
+                {currentSalesRecords.length}{" "}
+                <span className="text-xs font-bold text-slate-500">건</span>
+              </div>
+              <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
+                전월 대비{" "}
+                <span
+                  className={`px-1.5 py-0.5 rounded ${getRateColor(
+                    currentSalesRecords.length,
+                    prevSalesRecords.length
+                  )}`}
+                >
+                  {salesCountRate}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* 추이 차트 영역 (상담 수 추이 & 매출 추이) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 flex flex-col h-[340px]">
+              <div className="flex justify-between items-center border-b border-slate-50 pb-3">
+                <h3 className="text-[15px] font-extrabold text-slate-800 flex items-center gap-2">
+                  <span className="text-slate-400">📝</span> 월별 상담 수 추이
+                </h3>
+                <div className="flex items-center gap-3 text-[11px] font-bold text-slate-400">
+                  <span className="flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 bg-[#94a3b8] rounded-sm"></span> 상담 건수(건)
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="w-4 h-0.5 bg-[#334155]"></span> 전월 대비 증감률(%)
+                  </span>
+                </div>
+              </div>
+              {renderSVGChart("consult")}
+            </div>
+
+            <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 flex flex-col h-[340px]">
+              <div className="flex justify-between items-center border-b border-slate-50 pb-3">
+                <h3 className="text-[15px] font-extrabold text-slate-800 flex items-center gap-2">
+                  <span className="text-slate-400">💰</span> 월별 매출 추이
+                </h3>
+                <div className="flex items-center gap-3 text-[11px] font-bold text-slate-400">
+                  <span className="flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 bg-[#e5e5e5] rounded-sm"></span> 매출(원)
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="w-4 h-0.5 bg-[#78350f]"></span> 전월 대비 증감률(%)
+                  </span>
+                </div>
+              </div>
+              {renderSVGChart("sales")}
+            </div>
+          </div>
+
+          {/* 하단 비율 및 표 영역 */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+            {/* 1. 체질 분포 도넛 차트 */}
+            <div className="lg:col-span-4 bg-white p-5 rounded-3xl shadow-sm border border-slate-100 flex flex-col justify-between h-[340px]">
+              <div className="flex justify-between items-center border-b border-slate-50 pb-3 mb-2">
+                <h3 className="text-[14px] font-extrabold text-slate-800 flex items-center gap-2">
+                  <span className="text-slate-400">🧬</span> 체질별 환자군 비율
+                </h3>
+              </div>
+
+              <div className="flex-1 flex flex-row items-center px-1 gap-4">
+                <div className="relative w-28 h-28 flex-shrink-0">
+                  <svg viewBox="0 0 36 36" className="w-full h-full transform -rotate-90">
+                    <path
+                      className="text-slate-50"
+                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="4.5"
+                    />
+                    {(() => {
+                      let offset = 0;
+                      return constitutionArray.map(([name, count], idx) => {
+                        const percent = (count / totalPatientsCount) * 100;
+                        if (percent === 0) return null;
+                        const strokeDasharray = `${percent} ${100 - percent}`;
+                        const strokeDashoffset = -offset;
+                        offset += percent;
+                        return (
+                          <path
+                            key={name}
+                            d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                            fill="none"
+                            stroke={donutColors[idx % donutColors.length]}
+                            strokeWidth="4.5"
+                            strokeDasharray={strokeDasharray}
+                            strokeDashoffset={strokeDashoffset}
+                            className="transition-all duration-700"
+                          />
+                        );
+                      });
+                    })()}
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                    <span className="text-[9px] text-slate-400 font-bold mb-0.5">총 고객수</span>
+                    <span className="text-base font-extrabold text-slate-800">
+                      {patients.length}
+                      <span className="text-[11px] font-bold text-slate-500">명</span>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2.5 flex-1 max-h-[220px] overflow-y-auto pr-1 hide-scrollbar">
+                  {constitutionArray.map(([name, count], idx) => {
+                    const percent = Math.round((count / totalPatientsCount) * 100);
+                    const color = donutColors[idx % donutColors.length];
+                    return (
+                      <div key={name} className="flex items-center justify-between text-[11px] w-full">
+                        <div className="flex items-center gap-1.5 truncate">
+                          <span
+                            className="w-2 h-2 rounded-full flex-shrink-0"
+                            style={{ backgroundColor: color }}
+                          ></span>
+                          <span className="font-bold text-slate-700 truncate">{name}</span>
+                        </div>
+                        <div className="flex items-center gap-2 flex-shrink-0 tabular-nums">
+                          <span className="font-extrabold text-slate-900 w-7 text-right">{percent}%</span>
+                          <span className="font-bold text-slate-400 w-8 text-right">{count}명</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* 2. 결제수단별 비율 도넛 차트 */}
+            <div className="lg:col-span-4 bg-white p-5 rounded-3xl shadow-sm border border-slate-100 flex flex-col justify-between h-[340px]">
+              <div className="flex justify-between items-center border-b border-slate-50 pb-3 mb-2">
+                <h3 className="text-[14px] font-extrabold text-slate-800 flex items-center gap-2">
+                  <span className="text-slate-400">💳</span> 결제수단별 비율
+                </h3>
+                <span className="text-[11px] font-bold text-slate-400">총 {salesRecords.length}건</span>
+              </div>
+
+              {paymentMethodArray.length === 0 ? (
+                <div className="flex-1 flex items-center justify-center text-xs font-bold text-slate-400">
+                  결제 내역이 없습니다.
+                </div>
+              ) : (
+                <div className="flex-1 flex flex-row items-center px-1 gap-4">
+                  <div className="relative w-28 h-28 flex-shrink-0">
+                    <svg viewBox="0 0 36 36" className="w-full h-full transform -rotate-90">
+                      <path
+                        className="text-slate-50"
+                        d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="4.5"
+                      />
+                      {(() => {
+                        let offset = 0;
+                        return paymentMethodArray.map(([method, stat], idx) => {
+                          const percent = (stat.count / totalSalesRecordsCount) * 100;
+                          if (percent === 0) return null;
+                          const strokeDasharray = `${percent} ${100 - percent}`;
+                          const strokeDashoffset = -offset;
+                          offset += percent;
+                          return (
+                            <path
+                              key={method}
+                              d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                              fill="none"
+                              stroke={paymentColors[idx % paymentColors.length]}
+                              strokeWidth="4.5"
+                              strokeDasharray={strokeDasharray}
+                              strokeDashoffset={strokeDashoffset}
+                              className="transition-all duration-700"
+                            />
+                          );
+                        });
+                      })()}
+                    </svg>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-1">
+                      <span className="text-[9px] text-slate-400 font-bold mb-0.5">최다 결제</span>
+                      <span className="text-xs font-extrabold text-slate-800 truncate max-w-[68px]">
+                        {paymentMethodArray[0]?.[0] || "-"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2.5 flex-1 max-h-[220px] overflow-y-auto pr-1 hide-scrollbar">
+                    {paymentMethodArray.map(([method, stat], idx) => {
+                      const percent = Math.round((stat.count / totalSalesRecordsCount) * 100);
+                      const color = paymentColors[idx % paymentColors.length];
+                      return (
+                        <div
+                          key={method}
+                          title={`${method}: ${stat.count}건 (${stat.amount.toLocaleString()}원)`}
+                          className="flex items-center justify-between text-[11px] w-full"
+                        >
+                          <div className="flex items-center gap-1.5 truncate">
+                            <span
+                              className="w-2 h-2 rounded-full flex-shrink-0"
+                              style={{ backgroundColor: color }}
+                            ></span>
+                            <span className="font-bold text-slate-700 truncate">{method}</span>
+                          </div>
+                          <div className="flex items-center gap-2 flex-shrink-0 tabular-nums">
+                            <span className="font-extrabold text-slate-900 w-7 text-right">
+                              {percent}%
+                            </span>
+                            <span className="font-bold text-slate-400 w-8 text-right">
+                              {stat.count}건
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 3. 월별 매출 현황 테이블 */}
+            <div className="lg:col-span-4 bg-white p-5 rounded-3xl shadow-sm border border-slate-100 flex flex-col justify-between h-[340px]">
+              <div className="flex justify-between items-center border-b border-slate-50 pb-3 mb-2">
+                <h3 className="text-[14px] font-extrabold text-slate-800 flex items-center gap-2">
+                  <span className="text-slate-400">📄</span> 월별 최근 매출 현황
+                </h3>
+                <Link
+                  href="/consultations#history"
+                  className="text-[11px] font-bold text-slate-400 hover:text-slate-800 transition"
+                >
+                  더보기 →
+                </Link>
+              </div>
+
+              <div className="overflow-y-auto flex-1 flex items-start mt-1 hide-scrollbar">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="bg-slate-50 text-slate-500 border-b border-slate-100 sticky top-0">
+                    <tr>
+                      <th className="py-2.5 px-2.5 font-bold rounded-tl-lg whitespace-nowrap">년월</th>
+                      <th className="py-2.5 px-2.5 font-bold whitespace-nowrap">월 매출액</th>
+                      <th className="py-2.5 px-2 font-bold text-center whitespace-nowrap">상담</th>
+                      <th className="py-2.5 px-2.5 font-bold text-right rounded-tr-lg whitespace-nowrap">
+                        증감률
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-50">
+                    {[...monthlyChartData].reverse().map((data, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50/80 transition">
+                        <td className="py-2.5 px-2.5 text-slate-500 font-bold whitespace-nowrap">
+                          {data.label}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-slate-900 font-extrabold whitespace-nowrap tabular-nums">
+                          {data.sales.toLocaleString()}원
+                        </td>
+                        <td className="py-2.5 px-2 text-slate-500 font-bold text-center whitespace-nowrap">
+                          {data.consultCount}건
+                        </td>
+                        <td className="py-2.5 px-2.5 text-slate-900 font-extrabold text-right whitespace-nowrap">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] ${
+                              data.sRate > 0
+                                ? "text-emerald-600 bg-emerald-50"
+                                : "text-slate-500 bg-slate-100"
+                            }`}
+                          >
+                            {data.sRate > 0 ? `+${data.sRate.toFixed(1)}%` : `${data.sRate.toFixed(1)}%`}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* 탭 2: 고객별 누적/3개월 판매 TOP 10 랭킹 (고객 관리 우측 영역 이동) */}
+      {activeTab === "ranking" && (
+        <div className="space-y-5">
+          {/* 상단 요약 카드 */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
+              <span className="text-xs font-bold text-slate-500 mb-1.5">전체 구매 고객 그룹</span>
+              <div className="text-xl font-extrabold text-slate-900">
+                {customerSalesRankingAll.length}{" "}
+                <span className="text-xs font-bold text-slate-500">그룹</span>
+              </div>
+            </div>
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
+              <span className="text-xs font-bold text-slate-500 mb-1.5">전체 누적 판매 합계</span>
+              <div className="text-xl font-extrabold text-[#528771] tabular-nums truncate">
+                {totalSalesSumAll.toLocaleString()}{" "}
+                <span className="text-xs font-bold text-slate-500">원</span>
+              </div>
+            </div>
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
+              <span className="text-xs font-bold text-slate-500 mb-1.5">최근 3개월 구매 고객 그룹</span>
+              <div className="text-xl font-extrabold text-slate-900">
+                {customerSalesRanking3Months.length}{" "}
+                <span className="text-xs font-bold text-slate-500">그룹</span>
+              </div>
+            </div>
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
+              <span className="text-xs font-bold text-slate-500 mb-1.5">최근 3개월 판매 합계</span>
+              <div className="text-xl font-extrabold text-amber-700 tabular-nums truncate">
+                {totalSalesSum3Months.toLocaleString()}{" "}
+                <span className="text-xs font-bold text-slate-500">원</span>
+              </div>
+            </div>
+          </div>
+
+          {/* 랭킹 카드 2열 */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+            {/* 전체 누적 판매 TOP 10 */}
+            <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 flex flex-col space-y-4">
+              <div className="flex flex-wrap justify-between items-center border-b border-slate-100 pb-3 gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-900">
+                    🏆 전체 누적 판매 {showAllRankingAll ? "전체" : "TOP 10"}
+                  </h2>
+                  <p className="text-[11px] font-semibold text-slate-400 mt-0.5">
+                    총 {totalSalesSumAll.toLocaleString()}원 · {customerSalesRankingAll.length}그룹
+                  </p>
+                </div>
+                {customerSalesRankingAll.length > 10 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllRankingAll(prev => !prev)}
+                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
+                  >
+                    {showAllRankingAll ? "TOP 10만 보기" : `전체 보기 (${customerSalesRankingAll.length})`}
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2.5 max-h-[640px] overflow-y-auto pr-1 hide-scrollbar">
+                {displayedRankingAll.length === 0 ? (
+                  <div className="py-12 text-center text-xs font-bold text-slate-400">
+                    판매 데이터가 없습니다.
+                  </div>
+                ) : (
+                  displayedRankingAll.map((c, idx) => {
+                    const percent =
+                      totalSalesSumAll > 0 ? Math.round((c.totalAmt / totalSalesSumAll) * 100) : 0;
+                    const rankBadgeClass =
+                      idx === 0
+                        ? "bg-amber-100 text-amber-800 border-amber-200"
+                        : idx === 1
+                        ? "bg-slate-200 text-slate-700 border-slate-300"
+                        : idx === 2
+                        ? "bg-orange-100 text-orange-800 border-orange-200"
+                        : "bg-slate-50 text-slate-500 border-slate-200";
+
+                    return (
+                      <div
+                        key={c.key}
+                        className="p-3 bg-slate-50 hover:bg-teal-50/60 rounded-2xl border border-slate-100 transition flex flex-col gap-2"
+                      >
+                        <div className="flex justify-between items-center gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-6 h-6 rounded-lg border text-[11px] font-black flex items-center justify-center flex-shrink-0 ${rankBadgeClass}`}
+                            >
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className="font-extrabold text-slate-900 text-sm truncate"
+                                  title={c.customId ? `${c.name} (${c.customId})` : c.name}
+                                >
+                                  {c.name}
+                                </span>
+                                {c.customId && (
+                                  <span className="text-[11px] font-semibold text-slate-400 truncate">
+                                    ({c.customId})
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[11px] font-bold text-slate-400">
+                                누적 {c.count}건 · 비중 {percent}%
+                              </span>
+                            </div>
+                          </div>
+
+                          <span className="font-black text-[#528771] text-sm tabular-nums whitespace-nowrap">
+                            {c.totalAmt.toLocaleString()}원
+                          </span>
+                        </div>
+
+                        <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className="bg-[#528771] h-full rounded-full transition-all duration-500"
+                            style={{ width: `${Math.min(100, percent)}%` }}
+                          ></div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* 최근 3개월 누적 판매 TOP 10 */}
+            <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 flex flex-col space-y-4">
+              <div className="flex flex-wrap justify-between items-center border-b border-slate-100 pb-3 gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-900">
+                    🔥 3개월 누적 판매 {showAllRanking3M ? "전체" : "TOP 10"}
+                  </h2>
+                  <p className="text-[11px] font-semibold text-slate-400 mt-0.5">
+                    총 {totalSalesSum3Months.toLocaleString()}원 · {customerSalesRanking3Months.length}그룹
+                  </p>
+                </div>
+                {customerSalesRanking3Months.length > 10 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllRanking3M(prev => !prev)}
+                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
+                  >
+                    {showAllRanking3M ? "TOP 10만 보기" : `전체 보기 (${customerSalesRanking3Months.length})`}
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2.5 max-h-[640px] overflow-y-auto pr-1 hide-scrollbar">
+                {displayedRanking3M.length === 0 ? (
+                  <div className="py-12 text-center text-xs font-bold text-slate-400">
+                    최근 3개월 판매 데이터가 없습니다.
+                  </div>
+                ) : (
+                  displayedRanking3M.map((c, idx) => {
+                    const percent =
+                      totalSalesSum3Months > 0
+                        ? Math.round((c.totalAmt / totalSalesSum3Months) * 100)
+                        : 0;
+                    const rankBadgeClass =
+                      idx === 0
+                        ? "bg-amber-100 text-amber-800 border-amber-200"
+                        : idx === 1
+                        ? "bg-slate-200 text-slate-700 border-slate-300"
+                        : idx === 2
+                        ? "bg-orange-100 text-orange-800 border-orange-200"
+                        : "bg-slate-50 text-slate-500 border-slate-200";
+
+                    return (
+                      <div
+                        key={c.key}
+                        className="p-3 bg-slate-50 hover:bg-amber-50/60 rounded-2xl border border-slate-100 transition flex flex-col gap-2"
+                      >
+                        <div className="flex justify-between items-center gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-6 h-6 rounded-lg border text-[11px] font-black flex items-center justify-center flex-shrink-0 ${rankBadgeClass}`}
+                            >
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className="font-extrabold text-slate-900 text-sm truncate"
+                                  title={c.customId ? `${c.name} (${c.customId})` : c.name}
+                                >
+                                  {c.name}
+                                </span>
+                                {c.customId && (
+                                  <span className="text-[11px] font-semibold text-slate-400 truncate">
+                                    ({c.customId})
+                                  </span>
+                                )}
+                              </div>
+                              <span className="text-[11px] font-bold text-slate-400">
+                                최근 3개월 {c.count}건 · 비중 {percent}%
+                              </span>
+                            </div>
+                          </div>
+
+                          <span className="font-black text-amber-700 text-sm tabular-nums whitespace-nowrap">
+                            {c.totalAmt.toLocaleString()}원
+                          </span>
+                        </div>
+
+                        <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden">
+                          <div
+                            className="bg-amber-600 h-full rounded-full transition-all duration-500"
+                            style={{ width: `${Math.min(100, percent)}%` }}
+                          ></div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
