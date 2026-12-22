@@ -157,6 +157,7 @@ export default function PatientsPage() {
   const [editingPatientId, setEditingPatientId] = useState<string | null>(null);
 
   const [historyModalPatient, setHistoryModalPatient] = useState<any | null>(null);
+  const [salesHistoryModalPatient, setSalesHistoryModalPatient] = useState<any | null>(null);
   const [photosModalPatient, setPhotosModalPatient] = useState<any | null>(null);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
 
@@ -567,14 +568,16 @@ export default function PatientsPage() {
 
     const allPatientIds = new Set(patients.map(p => String(p.id)));
 
+    // 상담 내역은 소속환자 제외, 선택된 환자 본인 기록만 조회
     const pConsults = consultations
-      .filter(c => uniquePatientIds.includes(String(c.patient_id)))
+      .filter(c => c.patient_id && String(c.patient_id) === String(patient.id))
       .sort((a, b) => {
         const dateA = new Date(a.consultation_date || a.created_at).getTime();
         const dateB = new Date(b.consultation_date || b.created_at).getTime();
         return dateB - dateA;
       });
 
+    // 판매 내역은 기존처럼 가족(대표환자·소속환자) 합산 유지
     const pSales = sales
       .filter(s => {
         const sPatientId = s.patient_id ? String(s.patient_id) : null;
@@ -721,10 +724,13 @@ export default function PatientsPage() {
   const selectedPatientStats = selectedPatient
     ? getPatientStats(selectedPatient)
     : { count: 0, totalAmount: 0, lastDate: "-", pConsults: [], pSales: [] };
+  const salesModalStats = salesHistoryModalPatient
+    ? getPatientStats(salesHistoryModalPatient)
+    : { count: 0, totalAmount: 0, lastDate: "-", pConsults: [], pSales: [] };
 
   const selectedPatientAllPhotos = selectedPatient
     ? consultations
-        .filter(c => c.patient_id === selectedPatient.id)
+        .filter(c => c.patient_id && String(c.patient_id) === String(selectedPatient.id))
         .sort(
           (a, b) =>
             new Date(b.consultation_date || b.created_at).getTime() -
@@ -739,7 +745,7 @@ export default function PatientsPage() {
         )
     : [];
 
-  // 우측 통합 타임라인: 상담 + 판매를 날짜(YYYY-MM-DD)별로 병합
+  // 우측 통합 타임라인: 본인 상담 + 가족 판매를 날짜(YYYY-MM-DD)별로 병합
   const timelineGroups = useMemo(() => {
     if (!selectedPatient) return [];
 
@@ -1062,12 +1068,19 @@ export default function PatientsPage() {
                 )}
               </div>
 
-              {/* 최근 판매 내역 (전체보기 없이 바로 스크롤, 하단 결제수단·메모 줄 제거) */}
+              {/* 최근 판매 내역 (축약 카드 + 전체보기 모달 버튼 복구) */}
               <div className="space-y-1">
                 <div className="flex justify-between items-center">
                   <h3 className="text-[11px] font-extrabold text-slate-900">
                     🛍️ 최근 판매 내역 ({selectedPatientStats.pSales.length}건)
                   </h3>
+                  <button
+                    type="button"
+                    onClick={() => setSalesHistoryModalPatient(selectedPatient)}
+                    className="text-[10px] font-bold text-teal-800 hover:underline"
+                  >
+                    전체보기 →
+                  </button>
                 </div>
                 <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
                   {selectedPatientStats.pSales.length === 0 ? (
@@ -1308,13 +1321,8 @@ export default function PatientsPage() {
                           </div>
                         </div>
 
-                        {/* 해당 날짜 상담 내역: 좌측 텍스트 + 우측 사진 */}
+                        {/* 해당 날짜 본인 상담 내역: 좌측 텍스트 + 우측 사진 */}
                         {group.consults.map((c, idx) => {
-                          const isFamilyRecord =
-                            c.patient_id && String(c.patient_id) !== String(selectedPatient.id);
-                          const ownerName = isFamilyRecord
-                            ? patientNameById.get(String(c.patient_id)) || ""
-                            : "";
                           const images: string[] = Array.isArray(c.display_image_urls)
                             ? c.display_image_urls
                             : [];
@@ -1332,11 +1340,6 @@ export default function PatientsPage() {
                                       <span className="text-[9px] font-extrabold text-teal-900 bg-teal-50 border border-teal-200 px-1 rounded shrink-0">
                                         상담
                                       </span>
-                                      {ownerName && (
-                                        <span className="text-[9px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1 rounded shrink-0">
-                                          {ownerName}
-                                        </span>
-                                      )}
                                       {c.symptoms && (
                                         <span className="text-[11.5px] font-extrabold text-slate-900 break-words leading-tight">
                                           {c.symptoms}
@@ -2075,7 +2078,7 @@ export default function PatientsPage() {
         </div>
       )}
 
-      {/* 전체 상담 기록 팝업 모달 */}
+      {/* 전체 상담 기록 팝업 모달 (본인 상담만 표시) */}
       {historyModalPatient && (
         <div
           onClick={() => setHistoryModalPatient(null)}
@@ -2094,11 +2097,11 @@ export default function PatientsPage() {
               </span>
             </div>
             <div className="flex-1 overflow-y-auto space-y-4 pr-1">
-              {consultations.filter(c => c.patient_id === historyModalPatient.id).length === 0 ? (
+              {consultations.filter(c => c.patient_id && String(c.patient_id) === String(historyModalPatient.id)).length === 0 ? (
                 <div className="text-center py-12 text-slate-400 text-sm">작성된 상담 기록이 없습니다.</div>
               ) : (
                 consultations
-                  .filter(c => c.patient_id === historyModalPatient.id)
+                  .filter(c => c.patient_id && String(c.patient_id) === String(historyModalPatient.id))
                   .map((c, idx) => (
                     <div
                       key={c.id || idx}
@@ -2155,6 +2158,97 @@ export default function PatientsPage() {
             <div className="flex justify-end pt-2 border-t">
               <button
                 onClick={() => setHistoryModalPatient(null)}
+                className="px-5 py-2.5 bg-slate-900 text-white rounded-xl font-bold text-sm hover:bg-slate-800"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 전체 판매 기록 모달 (롤백) */}
+      {salesHistoryModalPatient && (
+        <div
+          onClick={() => setSalesHistoryModalPatient(null)}
+          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4 cursor-pointer"
+        >
+          <div
+            className="bg-white w-full max-w-3xl max-h-[85vh] rounded-3xl p-6 shadow-2xl border border-slate-200 flex flex-col space-y-4 cursor-default"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap justify-between items-center border-b pb-3 gap-2">
+              <h3 className="text-lg font-bold text-slate-900">
+                🛍️ {salesHistoryModalPatient.name} 님의 전체 판매 기록
+              </h3>
+              <span className="text-xs font-extrabold text-[#528771] bg-teal-50 border border-teal-200 px-2.5 py-0.5 rounded-lg">
+                총 {salesModalStats.pSales.length}건 · {salesModalStats.totalAmount.toLocaleString()}원
+              </span>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+              {salesModalStats.pSales.length === 0 ? (
+                <div className="text-center py-12 text-slate-400 text-sm">등록된 판매 기록이 없습니다.</div>
+              ) : (
+                salesModalStats.pSales.map((s, idx) => {
+                  const saleAmt = s.computed_amount ?? getSaleAmount(s);
+                  return (
+                    <div
+                      key={s.id || idx}
+                      className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-2.5 text-xs"
+                    >
+                      <div className="flex justify-between items-center border-b border-slate-100 pb-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-slate-900 text-sm">
+                            {s.sale_date_str || s.sale_date}
+                          </span>
+                          {s.payment_method && (
+                            <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
+                              {s.payment_method}
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-extrabold text-[#528771] text-sm">
+                          {saleAmt.toLocaleString()}원
+                        </span>
+                      </div>
+
+                      {Array.isArray(s.items) && s.items.length > 0 && (
+                        <div className="bg-slate-50 rounded-xl border border-slate-100 p-2.5 space-y-1">
+                          {s.items.map((item: any, itemIdx: number) => {
+                            const unitPrice = Number(item.price) || 0;
+                            const qty = Number(item.quantity) || 1;
+                            return (
+                              <div key={itemIdx} className="flex justify-between items-center text-xs">
+                                <span className="font-bold text-slate-800">{item.name}</span>
+                                <div className="flex items-center gap-1.5 text-slate-500 tabular-nums">
+                                  <span>{unitPrice.toLocaleString()}원</span>
+                                  <span>×</span>
+                                  <span className="font-extrabold text-teal-800">{qty}</span>
+                                  <span>=</span>
+                                  <span className="font-extrabold text-slate-900">
+                                    {Math.round(unitPrice * qty).toLocaleString()}원
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {s.memo && (
+                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-slate-700 whitespace-pre-line leading-relaxed">
+                          <strong className="text-slate-900 mr-1.5">메모:</strong>
+                          {s.memo}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <div className="flex justify-end pt-2 border-t">
+              <button
+                onClick={() => setSalesHistoryModalPatient(null)}
                 className="px-5 py-2.5 bg-slate-900 text-white rounded-xl font-bold text-sm hover:bg-slate-800"
               >
                 닫기
