@@ -168,14 +168,22 @@ function ConsultationHistoryContent() {
                       </span>
                     </div>
 
-                    <div className="flex-1 flex items-center gap-2 truncate text-[11px]">
+                    <div className="flex-1 min-w-0 flex items-center gap-2 overflow-hidden text-xs">
                       {c.symptoms && (
-                        <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md font-semibold truncate max-w-[140px]" title={c.symptoms}>
+                        <span
+                          className="bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-md font-semibold truncate min-w-0 max-w-full"
+                          title={c.symptoms}
+                        >
                           {c.symptoms}
                         </span>
                       )}
                       {c.prescription && (
-                        <span className="bg-teal-50 text-teal-800 px-2 py-0.5 rounded-md font-bold truncate max-w-[140px]" title={c.prescription}>
+                        <span
+                          className={`bg-teal-50 text-teal-800 px-2.5 py-0.5 rounded-md font-bold truncate min-w-0 ${
+                            c.symptoms ? "shrink-0 max-w-[45%]" : "max-w-full"
+                          }`}
+                          title={c.prescription}
+                        >
                           {c.prescription}
                         </span>
                       )}
