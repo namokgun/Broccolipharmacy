@@ -240,8 +240,8 @@ export default function StatsPage() {
   };
 
   const getRateColor = (current: number, previous: number) => {
-    if (previous === 0) return current > 0 ? "text-emerald-500 bg-emerald-50" : "text-slate-500 bg-slate-100";
-    return current >= previous ? "text-emerald-500 bg-emerald-50" : "text-red-500 bg-red-50";
+    if (previous === 0) return current > 0 ? "text-emerald-600 bg-emerald-50" : "text-slate-500 bg-slate-100";
+    return current >= previous ? "text-emerald-600 bg-emerald-50" : "text-red-500 bg-red-50";
   };
 
   const salesRate = calcRateText(currentSales, prevSales);
@@ -349,8 +349,8 @@ export default function StatsPage() {
     const linePathD = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x}% ${p.y}%`).join(" ");
 
     return (
-      <div className="relative w-full h-[240px] mt-4 select-none">
-        <div className="absolute left-0 top-4 bottom-8 w-11 z-0">
+      <div className="relative w-full flex-1 min-h-0 mt-1.5 select-none">
+        <div className="absolute left-0 top-4 bottom-6 w-11 z-0">
           {yTicks.map((val, i) => {
             const yPct = 100 - (val / displayMax) * 100;
             const text = type === "sales" ? (val === 0 ? "0" : `${val / 10000}만`) : val;
@@ -366,13 +366,13 @@ export default function StatsPage() {
           })}
         </div>
 
-        <div className="absolute right-0 top-4 bottom-8 flex flex-col justify-between text-[10px] text-slate-400 w-8 pl-1 z-0">
+        <div className="absolute right-0 top-4 bottom-6 flex flex-col justify-between text-[10px] text-slate-400 w-8 pl-1 z-0">
           <span>+100%</span>
           <span>0%</span>
           <span>-100%</span>
         </div>
 
-        <div className="absolute left-12 right-10 top-4 bottom-8 border-b border-slate-200">
+        <div className="absolute left-12 right-10 top-4 bottom-6 border-b border-slate-200">
           <svg className="w-full h-full overflow-visible" preserveAspectRatio="none">
             {yTicks.map((val, i) => {
               if (val === 0) return null;
@@ -513,7 +513,7 @@ export default function StatsPage() {
           </svg>
         </div>
 
-        <div className="absolute left-12 right-10 bottom-0 h-6 flex justify-between items-end text-[10px] font-semibold text-slate-400">
+        <div className="absolute left-12 right-10 bottom-0 h-5 flex justify-between items-end text-[10px] font-semibold text-slate-400">
           {monthlyChartData.map((d, idx) => (
             <span key={idx}>{d.label}</span>
           ))}
@@ -524,8 +524,8 @@ export default function StatsPage() {
 
   const getFilterClass = (filterStr: string) => {
     return periodFilter === filterStr
-      ? "bg-slate-700 text-white shadow-md font-bold px-3 py-1.5 rounded-lg text-xs"
-      : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 font-semibold px-3 py-1.5 rounded-lg text-xs transition-all";
+      ? "bg-slate-700 text-white shadow-sm font-bold px-2.5 py-1 rounded-lg text-[11px]"
+      : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 font-semibold px-2.5 py-1 rounded-lg text-[11px] transition-all";
   };
 
   const displayedRankingAll = showAllRankingAll
@@ -536,24 +536,17 @@ export default function StatsPage() {
     : customerSalesRanking3Months.slice(0, 10);
 
   return (
-    <div className="w-full space-y-6 pb-12 max-w-[1400px] mx-auto bg-slate-50/50 min-h-screen">
-      {/* 상단 헤더 & 탭 전환 */}
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center bg-white px-6 py-5 rounded-2xl shadow-sm border border-slate-200 gap-4">
-        <div>
-          <h1 className="text-xl font-extrabold text-slate-900">📊 통계 및 성과 분석</h1>
-          <p className="text-xs font-semibold text-slate-500 mt-1">
-            {activeTab === "overview"
-              ? "상담 및 판매 데이터를 기반으로 월별 성과와 전월 대비 증감률을 분석합니다."
-              : "대표 고객 기준(연결 가족 합산) 누적 판매 및 최근 3개월 판매 순위를 확인합니다."}
-          </p>
-        </div>
+    <div className="w-full space-y-2.5 pb-4 max-w-[1400px] mx-auto bg-slate-50/50">
+      {/* 상단 헤더 & 탭 전환 (부제목 삭제 및 여백 축소) */}
+      <div className="flex flex-wrap justify-between items-center bg-white px-4 py-2.5 rounded-2xl shadow-sm border border-slate-200 gap-2">
+        <h1 className="text-base font-extrabold text-slate-900">📊 통계 및 성과 분석</h1>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex bg-slate-100 p-1 rounded-xl">
+          <div className="flex bg-slate-100 p-0.5 rounded-xl">
             <button
               type="button"
               onClick={() => setActiveTab("overview")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap ${
+              className={`px-3 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap ${
                 activeTab === "overview"
                   ? "bg-white text-teal-900 shadow-sm"
                   : "text-slate-500 hover:text-slate-700"
@@ -564,7 +557,7 @@ export default function StatsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("ranking")}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap ${
+              className={`px-3 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap ${
                 activeTab === "ranking"
                   ? "bg-white text-teal-900 shadow-sm"
                   : "text-slate-500 hover:text-slate-700"
@@ -575,7 +568,7 @@ export default function StatsPage() {
           </div>
 
           {activeTab === "overview" && (
-            <div className="flex items-center gap-1.5 text-xs">
+            <div className="flex items-center gap-1 text-[11px]">
               <button onClick={() => setPeriodFilter("3months")} className={getFilterClass("3months")}>
                 최근 3개월
               </button>
@@ -590,149 +583,159 @@ export default function StatsPage() {
         </div>
       </div>
 
-      {/* 탭 1: 기존 월별 성과 분석 */}
+      {/* 탭 1: 월별 성과 분석 */}
       {activeTab === "overview" && (
         <>
-          {/* 요약 카드 (6분할) */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
-              <span className="text-xs font-bold text-slate-500 mb-2">총 고객 수</span>
-              <div className="text-xl font-extrabold text-slate-900 mb-2">
-                {patients.length} <span className="text-xs font-bold text-slate-500">명</span>
-              </div>
-              <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
-                전월 대비{" "}
+          {/* 요약 카드 (6분할 · 전월 대비 배지 우측 상단 이동으로 2줄 압축) */}
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            <div className="bg-white px-3 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-center gap-1">
+              <div className="flex items-center justify-between gap-1 min-w-0">
+                <span className="text-[11px] font-bold text-slate-500 truncate">총 고객 수</span>
                 <span
-                  className={`px-1.5 py-0.5 rounded ${getRateColor(
+                  title="전월 대비 증감률"
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap tabular-nums ${getRateColor(
                     patients.length,
                     patients.length - currentPatients.length
                   )}`}
                 >
-                  {patientRate}
+                  전월 {patientRate}
                 </span>
               </div>
+              <div className="text-lg font-extrabold text-slate-900 leading-tight truncate tabular-nums">
+                {patients.length} <span className="text-[11px] font-bold text-slate-500">명</span>
+              </div>
             </div>
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
-              <span className="text-xs font-bold text-slate-500 mb-2">이번 달 총 매출</span>
+
+            <div className="bg-white px-3 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-center gap-1">
+              <div className="flex items-center justify-between gap-1 min-w-0">
+                <span className="text-[11px] font-bold text-slate-500 truncate">이번 달 총 매출</span>
+                <span
+                  title="전월 대비 증감률"
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap tabular-nums ${getRateColor(
+                    currentSales,
+                    prevSales
+                  )}`}
+                >
+                  전월 {salesRate}
+                </span>
+              </div>
               <div
-                className="text-xl font-extrabold text-slate-900 mb-2 truncate"
+                className="text-lg font-extrabold text-slate-900 leading-tight truncate tabular-nums"
                 title={`${currentSales.toLocaleString()}원`}
               >
-                {currentSales.toLocaleString()} <span className="text-xs font-bold text-slate-500">원</span>
-              </div>
-              <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
-                전월 대비{" "}
-                <span className={`px-1.5 py-0.5 rounded ${getRateColor(currentSales, prevSales)}`}>
-                  {salesRate}
-                </span>
+                {currentSales.toLocaleString()} <span className="text-[11px] font-bold text-slate-500">원</span>
               </div>
             </div>
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
-              <span className="text-xs font-bold text-slate-500 mb-2">이번 달 일평균 매출</span>
-              <div
-                className="text-xl font-extrabold text-slate-900 mb-2 truncate"
-                title={`${dailyAverageSales.toLocaleString()}원`}
-              >
-                {dailyAverageSales.toLocaleString()}{" "}
-                <span className="text-xs font-bold text-slate-500">원</span>
-              </div>
-              <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
-                전월 대비{" "}
+
+            <div className="bg-white px-3 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-center gap-1">
+              <div className="flex items-center justify-between gap-1 min-w-0">
+                <span className="text-[11px] font-bold text-slate-500 truncate">이번 달 일평균 매출</span>
                 <span
-                  className={`px-1.5 py-0.5 rounded ${getRateColor(
+                  title="전월 대비 증감률"
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap tabular-nums ${getRateColor(
                     dailyAverageSales,
                     prevDailyAverageSales
                   )}`}
                 >
-                  {dailyAvgRate}
+                  전월 {dailyAvgRate}
                 </span>
               </div>
-            </div>
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
-              <span className="text-xs font-bold text-slate-500 mb-2">이번 달 신규 환자</span>
-              <div className="text-xl font-extrabold text-slate-900 mb-2">
-                {currentPatients.length} <span className="text-xs font-bold text-slate-500">명</span>
+              <div
+                className="text-lg font-extrabold text-slate-900 leading-tight truncate tabular-nums"
+                title={`${dailyAverageSales.toLocaleString()}원`}
+              >
+                {dailyAverageSales.toLocaleString()}{" "}
+                <span className="text-[11px] font-bold text-slate-500">원</span>
               </div>
-              <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
-                전월 대비{" "}
+            </div>
+
+            <div className="bg-white px-3 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-center gap-1">
+              <div className="flex items-center justify-between gap-1 min-w-0">
+                <span className="text-[11px] font-bold text-slate-500 truncate">이번 달 신규 환자</span>
                 <span
-                  className={`px-1.5 py-0.5 rounded ${getRateColor(
+                  title="전월 대비 증감률"
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap tabular-nums ${getRateColor(
                     currentPatients.length,
                     prevPatients.length
                   )}`}
                 >
-                  {newPatientRate}
+                  전월 {newPatientRate}
                 </span>
               </div>
-            </div>
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
-              <span className="text-xs font-bold text-slate-500 mb-2">이번 달 상담 건수</span>
-              <div className="text-xl font-extrabold text-slate-900 mb-2">
-                {currentConsultations.length}{" "}
-                <span className="text-xs font-bold text-slate-500">건</span>
+              <div className="text-lg font-extrabold text-slate-900 leading-tight truncate tabular-nums">
+                {currentPatients.length} <span className="text-[11px] font-bold text-slate-500">명</span>
               </div>
-              <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
-                전월 대비{" "}
+            </div>
+
+            <div className="bg-white px-3 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-center gap-1">
+              <div className="flex items-center justify-between gap-1 min-w-0">
+                <span className="text-[11px] font-bold text-slate-500 truncate">이번 달 상담 건수</span>
                 <span
-                  className={`px-1.5 py-0.5 rounded ${getRateColor(
+                  title="전월 대비 증감률"
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap tabular-nums ${getRateColor(
                     currentConsultations.length,
                     prevConsultations.length
                   )}`}
                 >
-                  {consultRate}
+                  전월 {consultRate}
                 </span>
               </div>
-            </div>
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
-              <span className="text-xs font-bold text-slate-500 mb-2">이번 달 판매 건수</span>
-              <div className="text-xl font-extrabold text-slate-900 mb-2">
-                {currentSalesRecords.length}{" "}
-                <span className="text-xs font-bold text-slate-500">건</span>
+              <div className="text-lg font-extrabold text-slate-900 leading-tight truncate tabular-nums">
+                {currentConsultations.length}{" "}
+                <span className="text-[11px] font-bold text-slate-500">건</span>
               </div>
-              <div className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
-                전월 대비{" "}
+            </div>
+
+            <div className="bg-white px-3 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-center gap-1">
+              <div className="flex items-center justify-between gap-1 min-w-0">
+                <span className="text-[11px] font-bold text-slate-500 truncate">이번 달 판매 건수</span>
                 <span
-                  className={`px-1.5 py-0.5 rounded ${getRateColor(
+                  title="전월 대비 증감률"
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 whitespace-nowrap tabular-nums ${getRateColor(
                     currentSalesRecords.length,
                     prevSalesRecords.length
                   )}`}
                 >
-                  {salesCountRate}
+                  전월 {salesCountRate}
                 </span>
+              </div>
+              <div className="text-lg font-extrabold text-slate-900 leading-tight truncate tabular-nums">
+                {currentSalesRecords.length}{" "}
+                <span className="text-[11px] font-bold text-slate-500">건</span>
               </div>
             </div>
           </div>
 
-          {/* 추이 차트 영역 (상담 수 추이 & 매출 추이) */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 flex flex-col h-[340px]">
-              <div className="flex justify-between items-center border-b border-slate-50 pb-3">
-                <h3 className="text-[15px] font-extrabold text-slate-800 flex items-center gap-2">
+          {/* 추이 차트 영역 (높이 340px -> 285px 압축) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col h-[285px]">
+              <div className="flex justify-between items-center border-b border-slate-50 pb-2 shrink-0">
+                <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-1.5">
                   <span className="text-slate-400">📝</span> 월별 상담 수 추이
                 </h3>
-                <div className="flex items-center gap-3 text-[11px] font-bold text-slate-400">
+                <div className="flex items-center gap-2.5 text-[10.5px] font-bold text-slate-400">
                   <span className="flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 bg-[#94a3b8] rounded-sm"></span> 상담 건수(건)
+                    <span className="w-2 h-2 bg-[#94a3b8] rounded-sm"></span> 상담 건수(건)
                   </span>
                   <span className="flex items-center gap-1">
-                    <span className="w-4 h-0.5 bg-[#334155]"></span> 전월 대비 증감률(%)
+                    <span className="w-3.5 h-0.5 bg-[#334155]"></span> 전월 대비 증감률(%)
                   </span>
                 </div>
               </div>
               {renderSVGChart("consult")}
             </div>
 
-            <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 flex flex-col h-[340px]">
-              <div className="flex justify-between items-center border-b border-slate-50 pb-3">
-                <h3 className="text-[15px] font-extrabold text-slate-800 flex items-center gap-2">
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col h-[285px]">
+              <div className="flex justify-between items-center border-b border-slate-50 pb-2 shrink-0">
+                <h3 className="text-sm font-extrabold text-slate-800 flex items-center gap-1.5">
                   <span className="text-slate-400">💰</span> 월별 매출 추이
                 </h3>
-                <div className="flex items-center gap-3 text-[11px] font-bold text-slate-400">
+                <div className="flex items-center gap-2.5 text-[10.5px] font-bold text-slate-400">
                   <span className="flex items-center gap-1">
-                    <span className="w-2.5 h-2.5 bg-[#e5e5e5] rounded-sm"></span> 매출(원)
+                    <span className="w-2 h-2 bg-[#e5e5e5] rounded-sm"></span> 매출(원)
                   </span>
                   <span className="flex items-center gap-1">
-                    <span className="w-4 h-0.5 bg-[#78350f]"></span> 전월 대비 증감률(%)
+                    <span className="w-3.5 h-0.5 bg-[#78350f]"></span> 전월 대비 증감률(%)
                   </span>
                 </div>
               </div>
@@ -740,17 +743,17 @@ export default function StatsPage() {
             </div>
           </div>
 
-          {/* 하단 비율 및 표 영역 */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+          {/* 하단 비율 및 표 영역 (높이 340px -> 290px 압축, 내부 스크롤 최소화) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
             {/* 1. 체질 분포 도넛 차트 */}
-            <div className="lg:col-span-4 bg-white p-5 rounded-3xl shadow-sm border border-slate-100 flex flex-col justify-between h-[340px]">
-              <div className="flex justify-between items-center border-b border-slate-50 pb-3 mb-2">
-                <h3 className="text-[14px] font-extrabold text-slate-800 flex items-center gap-2">
+            <div className="lg:col-span-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between h-[290px]">
+              <div className="flex justify-between items-center border-b border-slate-50 pb-2 mb-1.5 shrink-0">
+                <h3 className="text-[13.5px] font-extrabold text-slate-800 flex items-center gap-1.5">
                   <span className="text-slate-400">🧬</span> 체질별 환자군 비율
                 </h3>
               </div>
 
-              <div className="flex-1 flex flex-row items-center px-1 gap-4">
+              <div className="flex-1 flex flex-row items-center px-1 gap-3 min-h-0">
                 <div className="relative w-28 h-28 flex-shrink-0">
                   <svg viewBox="0 0 36 36" className="w-full h-full transform -rotate-90">
                     <path
@@ -787,17 +790,17 @@ export default function StatsPage() {
                     <span className="text-[9px] text-slate-400 font-bold mb-0.5">총 고객수</span>
                     <span className="text-base font-extrabold text-slate-800">
                       {patients.length}
-                      <span className="text-[11px] font-bold text-slate-500">명</span>
+                      <span className="text-[10.5px] font-bold text-slate-500">명</span>
                     </span>
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-2.5 flex-1 max-h-[220px] overflow-y-auto pr-1 hide-scrollbar">
+                <div className="flex flex-col gap-1.5 flex-1 max-h-[215px] overflow-y-auto pr-1 hide-scrollbar">
                   {constitutionArray.map(([name, count], idx) => {
                     const percent = Math.round((count / totalPatientsCount) * 100);
                     const color = donutColors[idx % donutColors.length];
                     return (
-                      <div key={name} className="flex items-center justify-between text-[11px] w-full">
+                      <div key={name} className="flex items-center justify-between text-[11px] leading-tight w-full">
                         <div className="flex items-center gap-1.5 truncate">
                           <span
                             className="w-2 h-2 rounded-full flex-shrink-0"
@@ -805,7 +808,7 @@ export default function StatsPage() {
                           ></span>
                           <span className="font-bold text-slate-700 truncate">{name}</span>
                         </div>
-                        <div className="flex items-center gap-2 flex-shrink-0 tabular-nums">
+                        <div className="flex items-center gap-1.5 flex-shrink-0 tabular-nums">
                           <span className="font-extrabold text-slate-900 w-7 text-right">{percent}%</span>
                           <span className="font-bold text-slate-400 w-8 text-right">{count}명</span>
                         </div>
@@ -817,12 +820,12 @@ export default function StatsPage() {
             </div>
 
             {/* 2. 결제수단별 비율 도넛 차트 */}
-            <div className="lg:col-span-4 bg-white p-5 rounded-3xl shadow-sm border border-slate-100 flex flex-col justify-between h-[340px]">
-              <div className="flex justify-between items-center border-b border-slate-50 pb-3 mb-2">
-                <h3 className="text-[14px] font-extrabold text-slate-800 flex items-center gap-2">
+            <div className="lg:col-span-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between h-[290px]">
+              <div className="flex justify-between items-center border-b border-slate-50 pb-2 mb-1.5 shrink-0">
+                <h3 className="text-[13.5px] font-extrabold text-slate-800 flex items-center gap-1.5">
                   <span className="text-slate-400">💳</span> 결제수단별 비율
                 </h3>
-                <span className="text-[11px] font-bold text-slate-400">총 {salesRecords.length}건</span>
+                <span className="text-[10.5px] font-bold text-slate-400">총 {salesRecords.length}건</span>
               </div>
 
               {paymentMethodArray.length === 0 ? (
@@ -830,7 +833,7 @@ export default function StatsPage() {
                   결제 내역이 없습니다.
                 </div>
               ) : (
-                <div className="flex-1 flex flex-row items-center px-1 gap-4">
+                <div className="flex-1 flex flex-row items-center px-1 gap-3 min-h-0">
                   <div className="relative w-28 h-28 flex-shrink-0">
                     <svg viewBox="0 0 36 36" className="w-full h-full transform -rotate-90">
                       <path
@@ -871,7 +874,7 @@ export default function StatsPage() {
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-2.5 flex-1 max-h-[220px] overflow-y-auto pr-1 hide-scrollbar">
+                  <div className="flex flex-col gap-1 flex-1 max-h-[215px] overflow-y-auto pr-1 hide-scrollbar">
                     {paymentMethodArray.map(([method, stat], idx) => {
                       const percent = Math.round((stat.count / totalSalesRecordsCount) * 100);
                       const color = paymentColors[idx % paymentColors.length];
@@ -879,7 +882,7 @@ export default function StatsPage() {
                         <div
                           key={method}
                           title={`${method}: ${stat.count}건 (${stat.amount.toLocaleString()}원)`}
-                          className="flex items-center justify-between text-[11px] w-full"
+                          className="flex items-center justify-between text-[11px] leading-tight w-full"
                         >
                           <div className="flex items-center gap-1.5 truncate">
                             <span
@@ -888,11 +891,11 @@ export default function StatsPage() {
                             ></span>
                             <span className="font-bold text-slate-700 truncate">{method}</span>
                           </div>
-                          <div className="flex items-center gap-2 flex-shrink-0 tabular-nums">
+                          <div className="flex items-center gap-1.5 flex-shrink-0 tabular-nums">
                             <span className="font-extrabold text-slate-900 w-7 text-right">
                               {percent}%
                             </span>
-                            <span className="font-bold text-slate-400 w-8 text-right">
+                            <span className="font-bold text-slate-400 w-9 text-right">
                               {stat.count}건
                             </span>
                           </div>
@@ -905,27 +908,27 @@ export default function StatsPage() {
             </div>
 
             {/* 3. 월별 매출 현황 테이블 */}
-            <div className="lg:col-span-4 bg-white p-5 rounded-3xl shadow-sm border border-slate-100 flex flex-col justify-between h-[340px]">
-              <div className="flex justify-between items-center border-b border-slate-50 pb-3 mb-2">
-                <h3 className="text-[14px] font-extrabold text-slate-800 flex items-center gap-2">
+            <div className="lg:col-span-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between h-[290px]">
+              <div className="flex justify-between items-center border-b border-slate-50 pb-2 mb-1.5 shrink-0">
+                <h3 className="text-[13.5px] font-extrabold text-slate-800 flex items-center gap-1.5">
                   <span className="text-slate-400">📄</span> 월별 최근 매출 현황
                 </h3>
                 <Link
                   href="/consultations#history"
-                  className="text-[11px] font-bold text-slate-400 hover:text-slate-800 transition"
+                  className="text-[10.5px] font-bold text-slate-400 hover:text-slate-800 transition"
                 >
                   더보기 →
                 </Link>
               </div>
 
-              <div className="overflow-y-auto flex-1 flex items-start mt-1 hide-scrollbar">
+              <div className="overflow-y-auto flex-1 flex items-start min-h-0 hide-scrollbar">
                 <table className="w-full text-left text-[11px]">
                   <thead className="bg-slate-50 text-slate-500 border-b border-slate-100 sticky top-0">
                     <tr>
-                      <th className="py-2.5 px-2.5 font-bold rounded-tl-lg whitespace-nowrap">년월</th>
-                      <th className="py-2.5 px-2.5 font-bold whitespace-nowrap">월 매출액</th>
-                      <th className="py-2.5 px-2 font-bold text-center whitespace-nowrap">상담</th>
-                      <th className="py-2.5 px-2.5 font-bold text-right rounded-tr-lg whitespace-nowrap">
+                      <th className="py-1.5 px-2 font-bold rounded-tl-lg whitespace-nowrap">년월</th>
+                      <th className="py-1.5 px-2 font-bold whitespace-nowrap">월 매출액</th>
+                      <th className="py-1.5 px-2 font-bold text-center whitespace-nowrap">상담</th>
+                      <th className="py-1.5 px-2 font-bold text-right rounded-tr-lg whitespace-nowrap">
                         증감률
                       </th>
                     </tr>
@@ -933,16 +936,16 @@ export default function StatsPage() {
                   <tbody className="divide-y divide-slate-50">
                     {[...monthlyChartData].reverse().map((data, idx) => (
                       <tr key={idx} className="hover:bg-slate-50/80 transition">
-                        <td className="py-2.5 px-2.5 text-slate-500 font-bold whitespace-nowrap">
+                        <td className="py-1.5 px-2 text-slate-500 font-bold whitespace-nowrap tabular-nums">
                           {data.label}
                         </td>
-                        <td className="py-2.5 px-2.5 text-slate-900 font-extrabold whitespace-nowrap tabular-nums">
+                        <td className="py-1.5 px-2 text-slate-900 font-extrabold whitespace-nowrap tabular-nums">
                           {data.sales.toLocaleString()}원
                         </td>
-                        <td className="py-2.5 px-2 text-slate-500 font-bold text-center whitespace-nowrap">
+                        <td className="py-1.5 px-2 text-slate-500 font-bold text-center whitespace-nowrap tabular-nums">
                           {data.consultCount}건
                         </td>
-                        <td className="py-2.5 px-2.5 text-slate-900 font-extrabold text-right whitespace-nowrap">
+                        <td className="py-1.5 px-2 text-slate-900 font-extrabold text-right whitespace-nowrap tabular-nums">
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] ${
                               data.sRate > 0
@@ -963,51 +966,51 @@ export default function StatsPage() {
         </>
       )}
 
-      {/* 탭 2: 고객별 누적/3개월 판매 TOP 10 랭킹 (고객 관리 우측 영역 이동) */}
+      {/* 탭 2: 고객별 누적/3개월 판매 TOP 10 랭킹 */}
       {activeTab === "ranking" && (
-        <div className="space-y-5">
+        <div className="space-y-3">
           {/* 상단 요약 카드 */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
-              <span className="text-xs font-bold text-slate-500 mb-1.5">전체 구매 고객 그룹</span>
-              <div className="text-xl font-extrabold text-slate-900">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div className="bg-white px-3.5 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between gap-0.5">
+              <span className="text-[11px] font-bold text-slate-500">전체 구매 고객 그룹</span>
+              <div className="text-lg font-extrabold text-slate-900 leading-tight">
                 {customerSalesRankingAll.length}{" "}
-                <span className="text-xs font-bold text-slate-500">그룹</span>
+                <span className="text-[11px] font-bold text-slate-500">그룹</span>
               </div>
             </div>
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
-              <span className="text-xs font-bold text-slate-500 mb-1.5">전체 누적 판매 합계</span>
-              <div className="text-xl font-extrabold text-[#528771] tabular-nums truncate">
+            <div className="bg-white px-3.5 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between gap-0.5">
+              <span className="text-[11px] font-bold text-slate-500">전체 누적 판매 합계</span>
+              <div className="text-lg font-extrabold text-[#528771] tabular-nums truncate leading-tight">
                 {totalSalesSumAll.toLocaleString()}{" "}
-                <span className="text-xs font-bold text-slate-500">원</span>
+                <span className="text-[11px] font-bold text-slate-500">원</span>
               </div>
             </div>
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
-              <span className="text-xs font-bold text-slate-500 mb-1.5">최근 3개월 구매 고객 그룹</span>
-              <div className="text-xl font-extrabold text-slate-900">
+            <div className="bg-white px-3.5 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between gap-0.5">
+              <span className="text-[11px] font-bold text-slate-500">최근 3개월 구매 고객 그룹</span>
+              <div className="text-lg font-extrabold text-slate-900 leading-tight">
                 {customerSalesRanking3Months.length}{" "}
-                <span className="text-xs font-bold text-slate-500">그룹</span>
+                <span className="text-[11px] font-bold text-slate-500">그룹</span>
               </div>
             </div>
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between">
-              <span className="text-xs font-bold text-slate-500 mb-1.5">최근 3개월 판매 합계</span>
-              <div className="text-xl font-extrabold text-amber-700 tabular-nums truncate">
+            <div className="bg-white px-3.5 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between gap-0.5">
+              <span className="text-[11px] font-bold text-slate-500">최근 3개월 판매 합계</span>
+              <div className="text-lg font-extrabold text-amber-700 tabular-nums truncate leading-tight">
                 {totalSalesSum3Months.toLocaleString()}{" "}
-                <span className="text-xs font-bold text-slate-500">원</span>
+                <span className="text-[11px] font-bold text-slate-500">원</span>
               </div>
             </div>
           </div>
 
           {/* 랭킹 카드 2열 */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
             {/* 전체 누적 판매 TOP 10 */}
-            <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 flex flex-col space-y-4">
-              <div className="flex flex-wrap justify-between items-center border-b border-slate-100 pb-3 gap-2">
-                <div>
-                  <h2 className="text-base font-extrabold text-slate-900">
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col space-y-2.5">
+              <div className="flex flex-wrap justify-between items-center border-b border-slate-100 pb-2 gap-2">
+                <div className="flex items-baseline gap-2 flex-wrap">
+                  <h2 className="text-sm font-extrabold text-slate-900">
                     🏆 전체 누적 판매 {showAllRankingAll ? "전체" : "TOP 10"}
                   </h2>
-                  <p className="text-[11px] font-semibold text-slate-400 mt-0.5">
+                  <p className="text-[10.5px] font-semibold text-slate-400">
                     총 {totalSalesSumAll.toLocaleString()}원 · {customerSalesRankingAll.length}그룹
                   </p>
                 </div>
@@ -1015,16 +1018,16 @@ export default function StatsPage() {
                   <button
                     type="button"
                     onClick={() => setShowAllRankingAll(prev => !prev)}
-                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
+                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition"
                   >
                     {showAllRankingAll ? "TOP 10만 보기" : `전체 보기 (${customerSalesRankingAll.length})`}
                   </button>
                 )}
               </div>
 
-              <div className="space-y-2.5 max-h-[640px] overflow-y-auto pr-1 hide-scrollbar">
+              <div className="space-y-1.5 max-h-[calc(100vh-215px)] overflow-y-auto pr-1 hide-scrollbar">
                 {displayedRankingAll.length === 0 ? (
-                  <div className="py-12 text-center text-xs font-bold text-slate-400">
+                  <div className="py-10 text-center text-xs font-bold text-slate-400">
                     판매 데이터가 없습니다.
                   </div>
                 ) : (
@@ -1043,41 +1046,39 @@ export default function StatsPage() {
                     return (
                       <div
                         key={c.key}
-                        className="p-3 bg-slate-50 hover:bg-teal-50/60 rounded-2xl border border-slate-100 transition flex flex-col gap-2"
+                        className="px-2.5 py-2 bg-slate-50 hover:bg-teal-50/60 rounded-xl border border-slate-100 transition flex flex-col gap-1.5"
                       >
-                        <div className="flex justify-between items-center gap-3">
-                          <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex justify-between items-center gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
                             <span
-                              className={`w-6 h-6 rounded-lg border text-[11px] font-black flex items-center justify-center flex-shrink-0 ${rankBadgeClass}`}
+                              className={`w-5 h-5 rounded-md border text-[10px] font-black flex items-center justify-center flex-shrink-0 ${rankBadgeClass}`}
                             >
                               {idx + 1}
                             </span>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span
-                                  className="font-extrabold text-slate-900 text-sm truncate"
-                                  title={c.customId ? `${c.name} (${c.customId})` : c.name}
-                                >
-                                  {c.name}
+                            <div className="min-w-0 flex items-baseline gap-1.5">
+                              <span
+                                className="font-extrabold text-slate-900 text-xs truncate"
+                                title={c.customId ? `${c.name} (${c.customId})` : c.name}
+                              >
+                                {c.name}
+                              </span>
+                              {c.customId && (
+                                <span className="text-[10px] font-semibold text-slate-400 truncate">
+                                  ({c.customId})
                                 </span>
-                                {c.customId && (
-                                  <span className="text-[11px] font-semibold text-slate-400 truncate">
-                                    ({c.customId})
-                                  </span>
-                                )}
-                              </div>
-                              <span className="text-[11px] font-bold text-slate-400">
-                                누적 {c.count}건 · 비중 {percent}%
+                              )}
+                              <span className="text-[10px] font-bold text-slate-400 shrink-0">
+                                {c.count}건 · {percent}%
                               </span>
                             </div>
                           </div>
 
-                          <span className="font-black text-[#528771] text-sm tabular-nums whitespace-nowrap">
+                          <span className="font-black text-[#528771] text-xs tabular-nums whitespace-nowrap">
                             {c.totalAmt.toLocaleString()}원
                           </span>
                         </div>
 
-                        <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden">
+                        <div className="w-full bg-slate-200/80 rounded-full h-1 overflow-hidden">
                           <div
                             className="bg-[#528771] h-full rounded-full transition-all duration-500"
                             style={{ width: `${Math.min(100, percent)}%` }}
@@ -1091,13 +1092,13 @@ export default function StatsPage() {
             </div>
 
             {/* 최근 3개월 누적 판매 TOP 10 */}
-            <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 flex flex-col space-y-4">
-              <div className="flex flex-wrap justify-between items-center border-b border-slate-100 pb-3 gap-2">
-                <div>
-                  <h2 className="text-base font-extrabold text-slate-900">
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col space-y-2.5">
+              <div className="flex flex-wrap justify-between items-center border-b border-slate-100 pb-2 gap-2">
+                <div className="flex items-baseline gap-2 flex-wrap">
+                  <h2 className="text-sm font-extrabold text-slate-900">
                     🔥 3개월 누적 판매 {showAllRanking3M ? "전체" : "TOP 10"}
                   </h2>
-                  <p className="text-[11px] font-semibold text-slate-400 mt-0.5">
+                  <p className="text-[10.5px] font-semibold text-slate-400">
                     총 {totalSalesSum3Months.toLocaleString()}원 · {customerSalesRanking3Months.length}그룹
                   </p>
                 </div>
@@ -1105,16 +1106,16 @@ export default function StatsPage() {
                   <button
                     type="button"
                     onClick={() => setShowAllRanking3M(prev => !prev)}
-                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
+                    className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition"
                   >
                     {showAllRanking3M ? "TOP 10만 보기" : `전체 보기 (${customerSalesRanking3Months.length})`}
                   </button>
                 )}
               </div>
 
-              <div className="space-y-2.5 max-h-[640px] overflow-y-auto pr-1 hide-scrollbar">
+              <div className="space-y-1.5 max-h-[calc(100vh-215px)] overflow-y-auto pr-1 hide-scrollbar">
                 {displayedRanking3M.length === 0 ? (
-                  <div className="py-12 text-center text-xs font-bold text-slate-400">
+                  <div className="py-10 text-center text-xs font-bold text-slate-400">
                     최근 3개월 판매 데이터가 없습니다.
                   </div>
                 ) : (
@@ -1135,41 +1136,39 @@ export default function StatsPage() {
                     return (
                       <div
                         key={c.key}
-                        className="p-3 bg-slate-50 hover:bg-amber-50/60 rounded-2xl border border-slate-100 transition flex flex-col gap-2"
+                        className="px-2.5 py-2 bg-slate-50 hover:bg-amber-50/60 rounded-xl border border-slate-100 transition flex flex-col gap-1.5"
                       >
-                        <div className="flex justify-between items-center gap-3">
-                          <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex justify-between items-center gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
                             <span
-                              className={`w-6 h-6 rounded-lg border text-[11px] font-black flex items-center justify-center flex-shrink-0 ${rankBadgeClass}`}
+                              className={`w-5 h-5 rounded-md border text-[10px] font-black flex items-center justify-center flex-shrink-0 ${rankBadgeClass}`}
                             >
                               {idx + 1}
                             </span>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span
-                                  className="font-extrabold text-slate-900 text-sm truncate"
-                                  title={c.customId ? `${c.name} (${c.customId})` : c.name}
-                                >
-                                  {c.name}
+                            <div className="min-w-0 flex items-baseline gap-1.5">
+                              <span
+                                className="font-extrabold text-slate-900 text-xs truncate"
+                                title={c.customId ? `${c.name} (${c.customId})` : c.name}
+                              >
+                                {c.name}
+                              </span>
+                              {c.customId && (
+                                <span className="text-[10px] font-semibold text-slate-400 truncate">
+                                  ({c.customId})
                                 </span>
-                                {c.customId && (
-                                  <span className="text-[11px] font-semibold text-slate-400 truncate">
-                                    ({c.customId})
-                                  </span>
-                                )}
-                              </div>
-                              <span className="text-[11px] font-bold text-slate-400">
-                                최근 3개월 {c.count}건 · 비중 {percent}%
+                              )}
+                              <span className="text-[10px] font-bold text-slate-400 shrink-0">
+                                {c.count}건 · {percent}%
                               </span>
                             </div>
                           </div>
 
-                          <span className="font-black text-amber-700 text-sm tabular-nums whitespace-nowrap">
+                          <span className="font-black text-amber-700 text-xs tabular-nums whitespace-nowrap">
                             {c.totalAmt.toLocaleString()}원
                           </span>
                         </div>
 
-                        <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden">
+                        <div className="w-full bg-slate-200/80 rounded-full h-1 overflow-hidden">
                           <div
                             className="bg-amber-600 h-full rounded-full transition-all duration-500"
                             style={{ width: `${Math.min(100, percent)}%` }}
