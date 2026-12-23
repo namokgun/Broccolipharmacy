@@ -29,6 +29,11 @@ export default function SalesPage() {
   const [sortOrder, setSortOrder] = useState<"desc" | "asc">("desc");
   const [historySearch, setHistorySearch] = useState("");
 
+  // 인기 제품 상세(전체) 펼쳐 보기 상태
+  const [showAllTopProducts, setShowAllTopProducts] = useState(false);
+  const [productRankSearch, setProductRankSearch] = useState("");
+  const [productSortBy, setProductSortBy] = useState<"amt" | "qty">("amt");
+
   // 등록 폼 상태
   const [saleDate, setSaleDate] = useState("");
   const [feedbackDay, setFeedbackDay] = useState("");
@@ -342,21 +347,105 @@ export default function SalesPage() {
   const totalSum = thisMonthSales.reduce((sum, s) => sum + (s.total_amount || 0), 0);
   const avgPrice = totalCount > 0 ? Math.round(totalSum / totalCount) : 0;
 
-  const topProducts = useMemo(() => {
-    const stats: Record<string, { qty: number; amt: number }> = {};
+  // 전체 제품 판매 집계 (판매 내역 + 미판매 등록 제품/옵션 모두 포함)
+  const productRankData = useMemo(() => {
+    const stats = new Map<string, { name: string; qty: number; amt: number }>();
+
+    // 1. 실제 판매 내역 집계
     sales.forEach(s => {
       s.items?.forEach((item: any) => {
-        if (!stats[item.name]) stats[item.name] = { qty: 0, amt: 0 };
+        const rawName = (item.name || "").trim();
+        if (!rawName) return;
+        const current = stats.get(rawName) || { name: rawName, qty: 0, amt: 0 };
         const qty = Number(item.quantity) || 0;
         const price = Number(item.price) || 0;
-        stats[item.name].qty = roundTo1(stats[item.name].qty + qty);
-        stats[item.name].amt += Math.round(price * qty);
+        current.qty = roundTo1(current.qty + qty);
+        current.amt += Math.round(price * qty);
+        stats.set(rawName, current);
       });
     });
-    return Object.entries(stats)
-      .map(([name, data]) => ({ name, ...data }))
-      .sort((a, b) => b.amt - a.amt);
-  }, [sales]);
+
+    // 2. 제품 목록(products)에 있으나 아직 판매되지 않은(0개) 상품·옵션 추가
+    products.forEach(pr => {
+      const baseName = (pr.name || "").trim();
+      if (!baseName) return;
+      if (Array.isArray(pr.options) && pr.options.length > 0) {
+        pr.options.forEach((opt: any) => {
+          const optName = (opt?.name || "").trim();
+          const displayName = optName ? `${baseName} [${optName}]` : baseName;
+          if (!stats.has(displayName)) {
+            stats.set(displayName, { name: displayName, qty: 0, amt: 0 });
+          }
+        });
+      } else {
+        if (!stats.has(baseName)) {
+          stats.set(baseName, { name: baseName, qty: 0, amt: 0 });
+        }
+      }
+    });
+
+    const allItems = Array.from(stats.values());
+    const totalAmt = allItems.reduce((sum, p) => sum + p.amt, 0);
+    const totalQty = roundTo1(allItems.reduce((sum, p) => sum + p.qty, 0));
+
+    const sorted = [...allItems].sort((a, b) => {
+      const aHasSales = a.qty > 0 || a.amt > 0;
+      const bHasSales = b.qty > 0 || b.amt > 0;
+      if (aHasSales !== bHasSales) return aHasSales ? -1 : 1;
+
+      if (productSortBy === "qty") {
+        if (b.qty !== a.qty) return b.qty - a.qty;
+        if (b.amt !== a.amt) return b.amt - a.amt;
+      } else {
+        if (b.amt !== a.amt) return b.amt - a.amt;
+        if (b.qty !== a.qty) return b.qty - a.qty;
+      }
+      return a.name.localeCompare(b.name, "ko");
+    });
+
+    let currentRank = 0;
+    const ranked = sorted.map(item => {
+      const hasSales = item.qty > 0 || item.amt > 0;
+      if (hasSales) currentRank += 1;
+      return {
+        ...item,
+        hasSales,
+        rank: hasSales ? currentRank : null,
+      };
+    });
+
+    const soldCount = ranked.filter(r => r.hasSales).length;
+
+    return { ranked, totalAmt, totalQty, soldCount };
+  }, [sales, products, productSortBy]);
+
+  const top15SoldProducts = useMemo(
+    () => productRankData.ranked.filter(p => p.hasSales).slice(0, 15),
+    [productRankData.ranked]
+  );
+
+  const filteredRankedProducts = useMemo(() => {
+    const term = productRankSearch.trim().toLowerCase();
+    if (!term) return productRankData.ranked;
+    const tokens = term.split(/\s+/).filter(Boolean);
+    return productRankData.ranked.filter(p => {
+      const lowerName = p.name.toLowerCase();
+      return tokens.every(t => lowerName.includes(t));
+    });
+  }, [productRankData.ranked, productRankSearch]);
+
+  const isTopProductsExpanded = showAllTopProducts && !selectedPatient;
+
+  const getProductPercent = (p: { qty: number; amt: number }) => {
+    if (productSortBy === "qty") {
+      return productRankData.totalQty > 0
+        ? Math.round((p.qty / productRankData.totalQty) * 100)
+        : 0;
+    }
+    return productRankData.totalAmt > 0
+      ? Math.round((p.amt / productRankData.totalAmt) * 100)
+      : 0;
+  };
 
   const patientNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -719,10 +808,10 @@ export default function SalesPage() {
             </form>
           </div>
 
-          {/* 2열: 고객 미선택 시 인기 제품 TOP / 고객 선택 시 해당 고객 구매 이력 (날짜 역순) */}
-          <div className="lg:col-span-3 flex flex-col gap-3 overflow-hidden">
+          {/* 2열: 고객 미선택 시 인기 제품 TOP (상세 펼쳐 보기·검색 지원) / 고객 선택 시 해당 고객 구매 이력 */}
+          <div className="lg:col-span-3 flex flex-col gap-3 min-h-0 overflow-hidden">
             {selectedPatient ? (
-              <div className="bg-white rounded-3xl shadow-sm border border-teal-200 flex flex-col flex-1 p-4 overflow-hidden">
+              <div className="bg-white rounded-3xl shadow-sm border border-teal-200 flex flex-col flex-1 min-h-0 p-4 overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2.5 pb-2 border-b border-slate-100 flex-shrink-0">
                   <div className="min-w-0">
                     <h3 className="text-xs font-extrabold text-slate-900 truncate">
@@ -819,63 +908,233 @@ export default function SalesPage() {
                 </div>
               </div>
             ) : (
-              <div className="bg-white rounded-3xl shadow-sm border border-slate-200 flex flex-col flex-1 p-5 overflow-hidden">
-                <h3 className="text-xs font-extrabold text-slate-900 mb-3 flex items-center gap-1.5">
-                  🔥 인기 제품 TOP
-                </h3>
-                <div className="flex-1 overflow-y-auto space-y-1.5 pr-1 hide-scrollbar">
-                  {topProducts.slice(0, 15).map((p, idx) => {
-                    const percent = totalSum > 0 ? Math.round((p.amt / totalSum) * 100) : 0;
-                    return (
-                      <div
-                        key={p.name}
-                        className="flex justify-between items-center text-[10px] bg-slate-50 p-2 rounded-lg border border-slate-100"
-                      >
-                        <div className="flex items-center gap-1 overflow-hidden">
-                          <span
-                            className="font-extrabold text-slate-800 truncate max-w-[85px]"
-                            title={p.name}
-                          >
-                            {idx + 1}. {p.name}
-                          </span>
-                          <span className="text-slate-400 font-bold flex-shrink-0">
-                            ({roundTo1(p.qty)})
-                          </span>
-                        </div>
-                        <div className="font-black text-slate-900 flex-shrink-0 text-right ml-1 tabular-nums">
-                          {p.amt.toLocaleString()}{" "}
-                          <span className="text-teal-700 font-bold ml-0.5">({percent}%)</span>
-                        </div>
+              <div
+                className={`bg-white rounded-3xl shadow-sm border border-slate-200 flex flex-col flex-1 min-h-0 overflow-hidden ${
+                  showAllTopProducts ? "p-4" : "p-5"
+                }`}
+              >
+                {/* 헤더 */}
+                <div className="flex items-center justify-between gap-2 mb-2.5 flex-shrink-0">
+                  <h3 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5 truncate">
+                    {showAllTopProducts ? "📋 전체 제품 판매 현황" : "🔥 인기 제품 TOP"}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAllTopProducts(prev => !prev);
+                      setProductRankSearch("");
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition whitespace-nowrap shrink-0 ${
+                      showAllTopProducts
+                        ? "bg-slate-700 text-white hover:bg-slate-800"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    {showAllTopProducts ? "접기" : "상세 보기"}
+                  </button>
+                </div>
+
+                {/* 펼쳐 보기 시 검색 & 정렬 컨트롤 */}
+                {showAllTopProducts && (
+                  <div className="flex-shrink-0 mb-2.5 space-y-2 pb-2 border-b border-slate-100">
+                    <div className="relative">
+                      <input
+                        type="text"
+                        placeholder="제품명·옵션 검색 (미판매 포함)..."
+                        value={productRankSearch}
+                        onChange={e => setProductRankSearch(e.target.value)}
+                        className="w-full px-3 py-1.5 pr-7 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-[#528771]"
+                      />
+                      {productRankSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setProductRankSearch("")}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-[11px] font-bold"
+                          title="검색어 지우기"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-bold text-slate-400 tabular-nums truncate">
+                        {productRankSearch.trim()
+                          ? `검색 ${filteredRankedProducts.length}개`
+                          : `전체 ${productRankData.ranked.length}개 · 판매 ${productRankData.soldCount}개`}
+                      </span>
+                      <div className="flex bg-slate-100 p-0.5 rounded-lg shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setProductSortBy("amt")}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition ${
+                            productSortBy === "amt"
+                              ? "bg-white text-teal-900 shadow-xs"
+                              : "text-slate-500 hover:text-slate-700"
+                          }`}
+                        >
+                          매출순
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setProductSortBy("qty")}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition ${
+                            productSortBy === "qty"
+                              ? "bg-white text-teal-900 shadow-xs"
+                              : "text-slate-500 hover:text-slate-700"
+                          }`}
+                        >
+                          수량순
+                        </button>
                       </div>
-                    );
-                  })}
-                  {topProducts.length === 0 && (
+                    </div>
+                  </div>
+                )}
+
+                {/* 목록 영역 */}
+                <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1 hide-scrollbar">
+                  {showAllTopProducts ? (
+                    filteredRankedProducts.length === 0 ? (
+                      <div className="text-xs font-bold text-slate-400 text-center py-10">
+                        {productRankSearch.trim()
+                          ? "검색 결과가 없습니다."
+                          : "등록된 제품 데이터가 없습니다."}
+                      </div>
+                    ) : (
+                      filteredRankedProducts.map(p => {
+                        const percent = getProductPercent(p);
+                        const rankBadgeClass = !p.hasSales
+                          ? "bg-slate-100 text-slate-400 border-slate-200"
+                          : p.rank === 1
+                          ? "bg-amber-100 text-amber-800 border-amber-200"
+                          : p.rank === 2
+                          ? "bg-slate-200 text-slate-700 border-slate-300"
+                          : p.rank === 3
+                          ? "bg-orange-100 text-orange-800 border-orange-200"
+                          : "bg-white text-slate-500 border-slate-200";
+
+                        return (
+                          <div
+                            key={p.name}
+                            className={`px-2.5 py-2 rounded-xl border transition flex flex-col gap-1 ${
+                              p.hasSales
+                                ? "bg-slate-50 hover:bg-teal-50/50 border-slate-100"
+                                : "bg-slate-50/50 border-dashed border-slate-200"
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className={`min-w-[20px] h-5 px-1 rounded-md border text-[10px] font-black flex items-center justify-center shrink-0 tabular-nums ${rankBadgeClass}`}
+                              >
+                                {p.hasSales ? p.rank : "-"}
+                              </span>
+                              <span
+                                className={`text-[11px] truncate flex-1 ${
+                                  p.hasSales
+                                    ? "font-extrabold text-slate-900"
+                                    : "font-bold text-slate-500"
+                                }`}
+                                title={p.name}
+                              >
+                                {p.name}
+                              </span>
+                              {!p.hasSales && (
+                                <span className="text-[9.5px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded shrink-0">
+                                  미판매
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between text-[10.5px] tabular-nums pl-[26px]">
+                              <span
+                                className={
+                                  p.hasSales
+                                    ? "font-bold text-slate-600"
+                                    : "font-semibold text-slate-400"
+                                }
+                              >
+                                {roundTo1(p.qty)}개
+                                {p.hasSales && (
+                                  <span className="text-slate-400 font-semibold ml-1.5">
+                                    · {percent}%
+                                  </span>
+                                )}
+                              </span>
+                              <span
+                                className={
+                                  p.hasSales
+                                    ? "font-black text-[#528771]"
+                                    : "font-bold text-slate-400"
+                                }
+                              >
+                                {p.amt.toLocaleString()}원
+                              </span>
+                            </div>
+
+                            {p.hasSales && (
+                              <div className="ml-[26px] bg-slate-200/80 rounded-full h-1 overflow-hidden">
+                                <div
+                                  className="bg-[#528771] h-full rounded-full transition-all duration-300"
+                                  style={{ width: `${Math.min(100, percent)}%` }}
+                                ></div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )
+                  ) : top15SoldProducts.length === 0 ? (
                     <div className="text-xs font-bold text-slate-400 text-center py-8">
                       판매 데이터가 없습니다.
                     </div>
+                  ) : (
+                    top15SoldProducts.map(p => {
+                      const percent = getProductPercent(p);
+                      return (
+                        <div
+                          key={p.name}
+                          className="flex justify-between items-center gap-2 text-[10px] bg-slate-50 p-2 rounded-lg border border-slate-100"
+                        >
+                          <div className="flex items-center gap-1 min-w-0 flex-1">
+                            <span className="font-extrabold text-slate-800 truncate" title={p.name}>
+                              {p.rank}. {p.name}
+                            </span>
+                            <span className="text-slate-400 font-bold flex-shrink-0 tabular-nums">
+                              ({roundTo1(p.qty)})
+                            </span>
+                          </div>
+                          <div className="font-black text-slate-900 flex-shrink-0 text-right tabular-nums whitespace-nowrap">
+                            {p.amt.toLocaleString()}{" "}
+                            <span className="text-teal-700 font-bold ml-0.5">({percent}%)</span>
+                          </div>
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-2 bg-white p-4 rounded-3xl shadow-sm border border-slate-200 flex-shrink-0">
-              <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100">
-                <span className="text-[11px] font-bold text-slate-500">이번 달 건수</span>
-                <span className="text-base font-black text-slate-900">{totalCount}건</span>
+            {!isTopProductsExpanded && (
+              <div className="grid grid-cols-1 gap-2 bg-white p-4 rounded-3xl shadow-sm border border-slate-200 flex-shrink-0">
+                <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100">
+                  <span className="text-[11px] font-bold text-slate-500">이번 달 건수</span>
+                  <span className="text-base font-black text-slate-900">{totalCount}건</span>
+                </div>
+                <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100">
+                  <span className="text-[11px] font-bold text-slate-500">이번 달 매출</span>
+                  <span className="text-base font-black text-[#528771] tabular-nums">
+                    {totalSum.toLocaleString()}원
+                  </span>
+                </div>
+                <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100">
+                  <span className="text-[11px] font-bold text-slate-500">평균 객단가</span>
+                  <span className="text-base font-black text-slate-900 tabular-nums">
+                    {avgPrice.toLocaleString()}원
+                  </span>
+                </div>
               </div>
-              <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100">
-                <span className="text-[11px] font-bold text-slate-500">이번 달 매출</span>
-                <span className="text-base font-black text-[#528771] tabular-nums">
-                  {totalSum.toLocaleString()}원
-                </span>
-              </div>
-              <div className="flex justify-between items-center p-2.5 bg-slate-50 rounded-xl border border-slate-100">
-                <span className="text-[11px] font-bold text-slate-500">평균 객단가</span>
-                <span className="text-base font-black text-slate-900 tabular-nums">
-                  {avgPrice.toLocaleString()}원
-                </span>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* 3열: 최근 판매 내역 */}
