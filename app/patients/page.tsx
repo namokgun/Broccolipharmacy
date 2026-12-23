@@ -708,18 +708,54 @@ export default function PatientsPage() {
     return { ...p, ...stats, created_at_date };
   });
 
-  const filteredPatients = enrichedPatients.filter(p => {
-    const term = searchTerm.toLowerCase();
-    const matchNameOrId =
-      p.name?.toLowerCase().includes(term) ||
-      p.custom_id?.toLowerCase().includes(term) ||
-      p.phone?.includes(term);
-    const matchTag = p.tags?.some((t: string) => t.toLowerCase().includes(term));
-    const matchAddress = p.address?.toLowerCase().includes(term);
-    return matchNameOrId || matchTag || matchAddress;
-  });
+  // 고객 검색: 직접 일치 고객 + 해당 고객이 대표고객(representative_id)으로 등록된 가족 포함
+  // (상담 내역은 getPatientStats에서 본인 patient_id만 조회하므로 섞이지 않음)
+  const trimmedSearchTerm = searchTerm.trim().toLowerCase();
+  const filteredPatients = (() => {
+    if (!trimmedSearchTerm) {
+      return enrichedPatients.map(p => ({ ...p, isFamilyMatch: false }));
+    }
 
-  const sortedPatients = [...filteredPatients].sort((a, b) => a.name.localeCompare(b.name));
+    const isDirectMatch = (p: any) => {
+      const matchNameOrId =
+        p.name?.toLowerCase().includes(trimmedSearchTerm) ||
+        p.custom_id?.toLowerCase().includes(trimmedSearchTerm) ||
+        p.phone?.toLowerCase().includes(trimmedSearchTerm);
+      const matchTag = Array.isArray(p.tags)
+        ? p.tags.some((t: string) => t.toLowerCase().includes(trimmedSearchTerm))
+        : false;
+      const matchAddress = p.address?.toLowerCase().includes(trimmedSearchTerm);
+      return Boolean(matchNameOrId || matchTag || matchAddress);
+    };
+
+    const directMatchedIds = new Set<string>();
+    enrichedPatients.forEach(p => {
+      if (isDirectMatch(p)) {
+        directMatchedIds.add(String(p.id));
+      }
+    });
+
+    return enrichedPatients
+      .filter(p => {
+        if (directMatchedIds.has(String(p.id))) return true;
+        return (
+          p.representative_id != null &&
+          String(p.representative_id).trim() !== "" &&
+          directMatchedIds.has(String(p.representative_id))
+        );
+      })
+      .map(p => ({
+        ...p,
+        isFamilyMatch: !directMatchedIds.has(String(p.id)),
+      }));
+  })();
+
+  const sortedPatients = [...filteredPatients].sort((a, b) => {
+    if (trimmedSearchTerm && a.isFamilyMatch !== b.isFamilyMatch) {
+      return a.isFamilyMatch ? 1 : -1;
+    }
+    return (a.name || "").localeCompare(b.name || "");
+  });
 
   const selectedPatientStats = selectedPatient
     ? getPatientStats(selectedPatient)
@@ -842,6 +878,9 @@ export default function PatientsPage() {
               sortedPatients.map((p) => {
                 const isSelected = selectedPatient?.id === p.id;
                 const ageText = p.birth_year && currentDate ? `${currentDate.getFullYear() - p.birth_year + 1}세` : "-";
+                const repName = p.representative_id
+                  ? patientNameById.get(String(p.representative_id)) || ""
+                  : "";
 
                 return (
                   <div
@@ -855,15 +894,25 @@ export default function PatientsPage() {
                   >
                     <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                       <div className="flex items-center justify-between gap-1">
-                        <span
-                          className="font-extrabold text-slate-900 text-[11px] truncate"
-                          title={p.custom_id ? `${p.name} (${p.custom_id})` : p.name}
-                        >
-                          {p.name}
-                          {p.custom_id && (
-                            <span className="text-[9px] font-semibold text-slate-400 ml-1">({p.custom_id})</span>
+                        <div className="flex items-center gap-1 min-w-0 flex-1">
+                          <span
+                            className="font-extrabold text-slate-900 text-[11px] truncate"
+                            title={p.custom_id ? `${p.name} (${p.custom_id})` : p.name}
+                          >
+                            {p.name}
+                            {p.custom_id && (
+                              <span className="text-[9px] font-semibold text-slate-400 ml-1">({p.custom_id})</span>
+                            )}
+                          </span>
+                          {p.isFamilyMatch && (
+                            <span
+                              className="text-[8.5px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1 py-0.2 rounded whitespace-nowrap flex-shrink-0"
+                              title={repName ? `대표 고객: ${repName}` : "연결된 가족 고객"}
+                            >
+                              가족{repName ? ` · ${repName}` : ""}
+                            </span>
                           )}
-                        </span>
+                        </div>
                         {p.body_type && p.body_type !== "선택 안함" && (
                           <span className="bg-teal-50 text-teal-800 px-1 py-0.2 rounded text-[9px] font-bold whitespace-nowrap flex-shrink-0">
                             {p.body_type}
