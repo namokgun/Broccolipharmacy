@@ -1,8 +1,29 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { supabase } from "@/app/lib/supabase";
 import Link from "next/link";
+
+const roundTo1 = (num: number) => Math.round(num * 10) / 10;
+
+const formatLocalDate = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+const parseNumericValue = (val: any): number => {
+  if (val === null || val === undefined || val === "") return 0;
+  const cleaned = Number(String(val).replace(/,/g, "").trim());
+  return isNaN(cleaned) ? 0 : cleaned;
+};
+
+const getPurchaseUnitPrice = (item: any) => {
+  const candidates = [item?.purchase_price, item?.price, item?.unit_price, item?.supply_price];
+  for (const val of candidates) {
+    if (val !== null && val !== undefined && val !== "" && !isNaN(parseNumericValue(val))) {
+      return parseNumericValue(val);
+    }
+  }
+  return 0;
+};
 
 const getSaleAmount = (s: any) => {
   const totalAmt = Number(s.total_amount);
@@ -21,6 +42,46 @@ const getSaleAmount = (s: any) => {
   }
   return 0;
 };
+
+interface ProductCatalogItem {
+  key: string;
+  displayName: string;
+  baseName: string;
+  optionName: string;
+  productId: string | null;
+}
+
+interface ProductSalesLog {
+  txId: string;
+  date: string;
+  patientName: string;
+  paymentMethod: string;
+  qty: number;
+  unitPrice: number;
+  amount: number;
+  memo: string;
+}
+
+interface ProductPurchaseLog {
+  txId: string;
+  date: string;
+  manufacturer: string;
+  qty: number;
+  unitPrice: number;
+  amount: number;
+  memo: string;
+}
+
+interface ProductStatEntry extends ProductCatalogItem {
+  salesQty: number;
+  salesAmt: number;
+  salesTxIds: Set<string>;
+  salesLogs: ProductSalesLog[];
+  purchaseQty: number;
+  purchaseAmt: number;
+  purchaseTxIds: Set<string>;
+  purchaseLogs: ProductPurchaseLog[];
+}
 
 const calculatePatientCumulativeSales = (patientsList: any[], salesList: any[]) => {
   if (patientsList.length === 0 || salesList.length === 0) return [];
@@ -100,16 +161,42 @@ export default function StatsPage() {
   const [patients, setPatients] = useState<any[]>([]);
   const [consultations, setConsultations] = useState<any[]>([]);
   const [salesRecords, setSalesRecords] = useState<any[]>([]);
+  const [products, setProducts] = useState<any[]>([]);
+  const [purchaseRecords, setPurchaseRecords] = useState<any[]>([]);
   const [currentDate, setCurrentDate] = useState<Date | null>(null);
 
-  const [activeTab, setActiveTab] = useState<"overview" | "ranking">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "ranking" | "product">("overview");
   const [periodFilter, setPeriodFilter] = useState("6months");
   const [showAllRankingAll, setShowAllRankingAll] = useState(false);
   const [showAllRanking3M, setShowAllRanking3M] = useState(false);
 
+  // 제품 판매/사입 분석 탭 상태
+  const [productStartDate, setProductStartDate] = useState("");
+  const [productEndDate, setProductEndDate] = useState("");
+  const [selectedProductKey, setSelectedProductKey] = useState<string | null>(null);
+  const [productSearch, setProductSearch] = useState("");
+  const [isProductDropdownOpen, setIsProductDropdownOpen] = useState(false);
+  const [productSortBy, setProductSortBy] = useState<"salesQty" | "purchaseQty" | "salesAmt" | "purchaseAmt" | "name">("salesQty");
+  const [onlyActiveProducts, setOnlyActiveProducts] = useState(true);
+  const productDropdownRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
-    setCurrentDate(new Date());
+    const now = new Date();
+    setCurrentDate(now);
+    // 제품 분석 탭 기본 기간: 이번 달 1일 ~ 오늘
+    setProductStartDate(formatLocalDate(new Date(now.getFullYear(), now.getMonth(), 1)));
+    setProductEndDate(formatLocalDate(now));
     fetchData();
+  }, []);
+
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (productDropdownRef.current && !productDropdownRef.current.contains(e.target as Node)) {
+        setIsProductDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
   const fetchData = async () => {
@@ -150,6 +237,29 @@ export default function StatsPage() {
       });
       setSalesRecords(processedSales);
     }
+
+    // 4. 제품 목록 데이터 로딩 (제품 판매/사입 분석용)
+    const { data: prData, error: prError } = await supabase.from("products").select("*");
+    if (prError) console.error("제품 데이터 로딩 에러:", prError.message);
+    if (prData) setProducts(prData);
+
+    // 5. 사입(매입) 내역 데이터 로딩 (제품 판매/사입 분석용)
+    const { data: purData, error: purError } = await supabase
+      .from("purchases")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (purError) console.error("사입 데이터 로딩 에러:", purError.message);
+    if (purData) {
+      const processedPurchases = purData.map((p: any) => {
+        const purchaseDateStr = p.purchase_date || p.created_at?.split("T")[0] || "";
+        return {
+          ...p,
+          purchase_date_str: purchaseDateStr,
+        };
+      });
+      setPurchaseRecords(processedPurchases);
+    }
   };
 
   // 고객별 누적 판매 랭킹 (전체)
@@ -186,6 +296,341 @@ export default function StatsPage() {
     () => customerSalesRanking3Months.reduce((sum, c) => sum + c.totalAmt, 0),
     [customerSalesRanking3Months]
   );
+
+  // 제품별 판매/사입 기간 집계
+  const productAnalysisData = useMemo(() => {
+    const productsById = new Map<string, any>();
+    const statsMap = new Map<string, ProductStatEntry>();
+    const displayNameToKey = new Map<string, string>();
+
+    const createEntry = (meta: ProductCatalogItem): ProductStatEntry => ({
+      ...meta,
+      salesQty: 0,
+      salesAmt: 0,
+      salesTxIds: new Set<string>(),
+      salesLogs: [],
+      purchaseQty: 0,
+      purchaseAmt: 0,
+      purchaseTxIds: new Set<string>(),
+      purchaseLogs: [],
+    });
+
+    // 1. 등록된 products 기준 카탈로그 생성
+    products.forEach(pr => {
+      const pid = pr?.id !== undefined && pr?.id !== null ? String(pr.id) : "";
+      const baseName = (pr?.name || "").trim();
+      if (!pid || !baseName) return;
+      productsById.set(pid, pr);
+
+      if (Array.isArray(pr.options) && pr.options.length > 0) {
+        pr.options.forEach((opt: any) => {
+          const optName = (opt?.name || "").trim();
+          const displayName = optName ? `${baseName} [${optName}]` : baseName;
+          const key = `${pid}::${optName}`;
+          if (!statsMap.has(key)) {
+            statsMap.set(
+              key,
+              createEntry({
+                key,
+                displayName,
+                baseName,
+                optionName: optName,
+                productId: pid,
+              })
+            );
+          }
+          displayNameToKey.set(displayName.toLowerCase(), key);
+        });
+      } else {
+        const key = `${pid}::`;
+        if (!statsMap.has(key)) {
+          statsMap.set(
+            key,
+            createEntry({
+              key,
+              displayName: baseName,
+              baseName,
+              optionName: "",
+              productId: pid,
+            })
+          );
+        }
+        displayNameToKey.set(baseName.toLowerCase(), key);
+      }
+    });
+
+    const resolveEntry = (item: any): ProductStatEntry | null => {
+      const rawName = (item?.name || "").trim();
+      const optName = (item?.option_name || "").trim();
+      if (!rawName) return null;
+
+      const displayName =
+        optName && !rawName.includes(`[${optName}]`) ? `${rawName} [${optName}]` : rawName;
+
+      const origId = item?.original_product_id
+        ? String(item.original_product_id)
+        : item?.id && productsById.has(String(item.id))
+        ? String(item.id)
+        : "";
+
+      if (origId) {
+        const key = `${origId}::${optName}`;
+        let entry = statsMap.get(key);
+        if (!entry) {
+          const strippedBase = optName
+            ? rawName.replace(/\s*\[[^\]]*\]\s*$/, "").trim() || rawName
+            : rawName;
+          entry = createEntry({
+            key,
+            displayName,
+            baseName: strippedBase,
+            optionName: optName,
+            productId: origId,
+          });
+          statsMap.set(key, entry);
+        }
+        if (!displayNameToKey.has(displayName.toLowerCase())) {
+          displayNameToKey.set(displayName.toLowerCase(), key);
+        }
+        return entry;
+      }
+
+      const mappedKey = displayNameToKey.get(displayName.toLowerCase());
+      if (mappedKey && statsMap.has(mappedKey)) {
+        return statsMap.get(mappedKey)!;
+      }
+
+      const fallbackKey = `name::${displayName.toLowerCase()}`;
+      let entry = statsMap.get(fallbackKey);
+      if (!entry) {
+        const strippedBase = optName
+          ? rawName.replace(/\s*\[[^\]]*\]\s*$/, "").trim() || rawName
+          : rawName;
+        entry = createEntry({
+          key: fallbackKey,
+          displayName,
+          baseName: strippedBase,
+          optionName: optName,
+          productId: null,
+        });
+        statsMap.set(fallbackKey, entry);
+        displayNameToKey.set(displayName.toLowerCase(), fallbackKey);
+      }
+      return entry;
+    };
+
+    const isInDateRange = (dateStr: string) => {
+      if (!productStartDate && !productEndDate) return true;
+      const d = (dateStr || "").slice(0, 10);
+      if (!d) return false;
+      if (productStartDate && d < productStartDate) return false;
+      if (productEndDate && d > productEndDate) return false;
+      return true;
+    };
+
+    // 2. 판매 내역 기간 필터링 및 집계
+    salesRecords.forEach((s, sIdx) => {
+      const dateStr = (s.sale_date_str || s.sale_date || s.created_at || "").slice(0, 10);
+      if (!isInDateRange(dateStr)) return;
+      if (!Array.isArray(s.items)) return;
+
+      const txId = s.id ? String(s.id) : `sale-${sIdx}`;
+      s.items.forEach((item: any) => {
+        const entry = resolveEntry(item);
+        if (!entry) return;
+        const qty = roundTo1(parseNumericValue(item.quantity));
+        const unitPrice = parseNumericValue(item.price);
+        const amount = Math.round(unitPrice * qty);
+
+        entry.salesQty = roundTo1(entry.salesQty + qty);
+        entry.salesAmt += amount;
+        entry.salesTxIds.add(txId);
+        entry.salesLogs.push({
+          txId,
+          date: dateStr,
+          patientName: s.patient_name || "-",
+          paymentMethod: s.payment_method || "",
+          qty,
+          unitPrice,
+          amount,
+          memo: s.memo || "",
+        });
+      });
+    });
+
+    // 3. 사입(매입) 내역 기간 필터링 및 집계
+    purchaseRecords.forEach((p, pIdx) => {
+      const dateStr = (p.purchase_date_str || p.purchase_date || p.created_at || "").slice(0, 10);
+      if (!isInDateRange(dateStr)) return;
+      if (!Array.isArray(p.items)) return;
+
+      const txId = p.id ? String(p.id) : `purchase-${pIdx}`;
+      p.items.forEach((item: any) => {
+        const entry = resolveEntry(item);
+        if (!entry) return;
+        const qty = roundTo1(parseNumericValue(item.quantity));
+        const unitPrice = getPurchaseUnitPrice(item);
+        const amount = Math.round(unitPrice * qty);
+
+        entry.purchaseQty = roundTo1(entry.purchaseQty + qty);
+        entry.purchaseAmt += amount;
+        entry.purchaseTxIds.add(txId);
+        entry.purchaseLogs.push({
+          txId,
+          date: dateStr,
+          manufacturer: p.manufacturer || item?.manufacturer || "-",
+          qty,
+          unitPrice,
+          amount,
+          memo: p.memo || "",
+        });
+      });
+    });
+
+    const allEntries = Array.from(statsMap.values()).map(entry => ({
+      ...entry,
+      salesLogs: [...entry.salesLogs].sort((a, b) => (b.date || "").localeCompare(a.date || "")),
+      purchaseLogs: [...entry.purchaseLogs].sort((a, b) => (b.date || "").localeCompare(a.date || "")),
+      netQty: roundTo1(entry.purchaseQty - entry.salesQty),
+      netAmt: entry.salesAmt - entry.purchaseAmt,
+      hasActivity: entry.salesQty > 0 || entry.purchaseQty > 0 || entry.salesAmt > 0 || entry.purchaseAmt > 0,
+    }));
+
+    return {
+      allEntries,
+      entryByKey: new Map(allEntries.map(e => [e.key, e])),
+    };
+  }, [products, salesRecords, purchaseRecords, productStartDate, productEndDate]);
+
+  const selectedProductEntry = useMemo(
+    () => (selectedProductKey ? productAnalysisData.entryByKey.get(selectedProductKey) || null : null),
+    [selectedProductKey, productAnalysisData.entryByKey]
+  );
+
+  // 제품 검색 드롭다운 후보
+  const productDropdownItems = useMemo(() => {
+    const term = productSearch.trim().toLowerCase();
+    const tokens = term ? term.split(/\s+/).filter(Boolean) : [];
+    const list = productAnalysisData.allEntries.filter(e => {
+      if (tokens.length === 0) return true;
+      const lower = e.displayName.toLowerCase();
+      return tokens.every(t => lower.includes(t));
+    });
+
+    return list.sort((a, b) => {
+      if (a.hasActivity !== b.hasActivity) return a.hasActivity ? -1 : 1;
+      if (b.salesQty !== a.salesQty) return b.salesQty - a.salesQty;
+      if (b.purchaseQty !== a.purchaseQty) return b.purchaseQty - a.purchaseQty;
+      return a.displayName.localeCompare(b.displayName, "ko");
+    });
+  }, [productAnalysisData.allEntries, productSearch]);
+
+  // 전체 요약 테이블 목록 (검색어·거래유무·정렬 적용)
+  const productTableRows = useMemo(() => {
+    const term = productSearch.trim().toLowerCase();
+    const tokens = term ? term.split(/\s+/).filter(Boolean) : [];
+
+    const filtered = productAnalysisData.allEntries.filter(e => {
+      if (tokens.length > 0) {
+        const lower = e.displayName.toLowerCase();
+        if (!tokens.every(t => lower.includes(t))) return false;
+      } else if (onlyActiveProducts && !e.hasActivity) {
+        return false;
+      }
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (productSortBy === "name") {
+        return a.displayName.localeCompare(b.displayName, "ko");
+      }
+      if (productSortBy === "purchaseQty") {
+        if (b.purchaseQty !== a.purchaseQty) return b.purchaseQty - a.purchaseQty;
+        if (b.purchaseAmt !== a.purchaseAmt) return b.purchaseAmt - a.purchaseAmt;
+      } else if (productSortBy === "salesAmt") {
+        if (b.salesAmt !== a.salesAmt) return b.salesAmt - a.salesAmt;
+        if (b.salesQty !== a.salesQty) return b.salesQty - a.salesQty;
+      } else if (productSortBy === "purchaseAmt") {
+        if (b.purchaseAmt !== a.purchaseAmt) return b.purchaseAmt - a.purchaseAmt;
+        if (b.purchaseQty !== a.purchaseQty) return b.purchaseQty - a.purchaseQty;
+      } else {
+        if (b.salesQty !== a.salesQty) return b.salesQty - a.salesQty;
+        if (b.salesAmt !== a.salesAmt) return b.salesAmt - a.salesAmt;
+      }
+      return a.displayName.localeCompare(b.displayName, "ko");
+    });
+  }, [productAnalysisData.allEntries, productSearch, onlyActiveProducts, productSortBy]);
+
+  const productTableTotals = useMemo(() => {
+    let salesQty = 0;
+    let salesAmt = 0;
+    let purchaseQty = 0;
+    let purchaseAmt = 0;
+    let activeCount = 0;
+
+    productTableRows.forEach(r => {
+      salesQty = roundTo1(salesQty + r.salesQty);
+      salesAmt += r.salesAmt;
+      purchaseQty = roundTo1(purchaseQty + r.purchaseQty);
+      purchaseAmt += r.purchaseAmt;
+      if (r.hasActivity) activeCount += 1;
+    });
+
+    return {
+      salesQty,
+      salesAmt,
+      purchaseQty,
+      purchaseAmt,
+      netQty: roundTo1(purchaseQty - salesQty),
+      netAmt: salesAmt - purchaseAmt,
+      activeCount,
+    };
+  }, [productTableRows]);
+
+  const applyProductDatePreset = (preset: "thisMonth" | "lastMonth" | "3m" | "6m" | "1y" | "all") => {
+    if (!currentDate) return;
+    if (preset === "all") {
+      setProductStartDate("");
+      setProductEndDate("");
+      return;
+    }
+
+    const y = currentDate.getFullYear();
+    const m = currentDate.getMonth();
+    const todayStr = formatLocalDate(currentDate);
+
+    if (preset === "thisMonth") {
+      setProductStartDate(formatLocalDate(new Date(y, m, 1)));
+      setProductEndDate(todayStr);
+    } else if (preset === "lastMonth") {
+      const start = new Date(y, m - 1, 1);
+      const end = new Date(y, m, 0);
+      setProductStartDate(formatLocalDate(start));
+      setProductEndDate(formatLocalDate(end));
+    } else if (preset === "3m") {
+      const start = new Date(currentDate);
+      start.setMonth(start.getMonth() - 3);
+      setProductStartDate(formatLocalDate(start));
+      setProductEndDate(todayStr);
+    } else if (preset === "6m") {
+      const start = new Date(currentDate);
+      start.setMonth(start.getMonth() - 6);
+      setProductStartDate(formatLocalDate(start));
+      setProductEndDate(todayStr);
+    } else if (preset === "1y") {
+      const start = new Date(currentDate);
+      start.setFullYear(start.getFullYear() - 1);
+      setProductStartDate(formatLocalDate(start));
+      setProductEndDate(todayStr);
+    }
+  };
+
+  const getProductDateLabel = () => {
+    if (!productStartDate && !productEndDate) return "전체 기간";
+    if (productStartDate && productEndDate) return `${productStartDate} ~ ${productEndDate}`;
+    if (productStartDate) return `${productStartDate} ~`;
+    return `~ ${productEndDate}`;
+  };
 
   if (!currentDate) return <div className="p-8 text-center text-slate-400 text-xs">통계 로딩 중...</div>;
 
@@ -524,8 +969,8 @@ export default function StatsPage() {
 
   const getFilterClass = (filterStr: string) => {
     return periodFilter === filterStr
-      ? "bg-slate-700 text-white shadow-sm font-bold px-2.5 py-1 rounded-lg text-[11px]"
-      : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 font-semibold px-2.5 py-1 rounded-lg text-[11px] transition-all";
+      ? "bg-slate-700 text-white shadow-sm font-bold px-2.5 py-1 rounded-lg text-[11px] whitespace-nowrap"
+      : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 font-semibold px-2.5 py-1 rounded-lg text-[11px] transition-all whitespace-nowrap";
   };
 
   const displayedRankingAll = showAllRankingAll
@@ -537,12 +982,44 @@ export default function StatsPage() {
 
   return (
     <div className="w-full space-y-2.5 pb-4 max-w-[1400px] mx-auto bg-slate-50/50">
-      {/* 상단 헤더 & 탭 전환 (부제목 삭제 및 여백 축소) */}
+      {/* 상단 헤더: 기간 버튼(좌측 고정, 기본 탭 외 흐리게 비활성화) + 3개 탭(우측 고정) */}
       <div className="flex flex-wrap justify-between items-center bg-white px-4 py-2.5 rounded-2xl shadow-sm border border-slate-200 gap-2">
         <h1 className="text-base font-extrabold text-slate-900">📊 통계 및 성과 분석</h1>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex bg-slate-100 p-0.5 rounded-xl">
+          <div
+            className={`flex items-center gap-1 text-[11px] transition-opacity ${
+              activeTab !== "overview" ? "opacity-35 pointer-events-none select-none" : ""
+            }`}
+            aria-disabled={activeTab !== "overview"}
+          >
+            <button
+              type="button"
+              disabled={activeTab !== "overview"}
+              onClick={() => setPeriodFilter("3months")}
+              className={getFilterClass("3months")}
+            >
+              최근 3개월
+            </button>
+            <button
+              type="button"
+              disabled={activeTab !== "overview"}
+              onClick={() => setPeriodFilter("6months")}
+              className={getFilterClass("6months")}
+            >
+              최근 6개월
+            </button>
+            <button
+              type="button"
+              disabled={activeTab !== "overview"}
+              onClick={() => setPeriodFilter("1year")}
+              className={getFilterClass("1year")}
+            >
+              최근 1년
+            </button>
+          </div>
+
+          <div className="flex bg-slate-100 p-0.5 rounded-xl shrink-0">
             <button
               type="button"
               onClick={() => setActiveTab("overview")}
@@ -565,21 +1042,18 @@ export default function StatsPage() {
             >
               고객별 판매 랭킹
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("product")}
+              className={`px-3 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap ${
+                activeTab === "product"
+                  ? "bg-white text-teal-900 shadow-sm"
+                  : "text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              제품 판매 분석
+            </button>
           </div>
-
-          {activeTab === "overview" && (
-            <div className="flex items-center gap-1 text-[11px]">
-              <button onClick={() => setPeriodFilter("3months")} className={getFilterClass("3months")}>
-                최근 3개월
-              </button>
-              <button onClick={() => setPeriodFilter("6months")} className={getFilterClass("6months")}>
-                최근 6개월
-              </button>
-              <button onClick={() => setPeriodFilter("1year")} className={getFilterClass("1year")}>
-                최근 1년
-              </button>
-            </div>
-          )}
         </div>
       </div>
 
@@ -706,7 +1180,7 @@ export default function StatsPage() {
             </div>
           </div>
 
-          {/* 추이 차트 영역 (높이 340px -> 285px 압축) */}
+          {/* 추이 차트 영역 */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col h-[285px]">
               <div className="flex justify-between items-center border-b border-slate-50 pb-2 shrink-0">
@@ -743,7 +1217,7 @@ export default function StatsPage() {
             </div>
           </div>
 
-          {/* 하단 비율 및 표 영역 (높이 340px -> 290px 압축, 내부 스크롤 최소화) */}
+          {/* 하단 비율 및 표 영역 */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
             {/* 1. 체질 분포 도넛 차트 */}
             <div className="lg:col-span-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-col justify-between h-[290px]">
@@ -1181,6 +1655,608 @@ export default function StatsPage() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* 탭 3: 제품 판매·사입 분석 */}
+      {activeTab === "product" && (
+        <div className="space-y-2.5">
+          {/* 필터 컨트롤 바: 기간 선택 + 제품 선택 */}
+          <div className="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+            {/* 기간 선택 */}
+            <div className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-slate-700">조회 기간</span>
+                <div className="flex flex-wrap items-center gap-1">
+                  {[
+                    { key: "thisMonth" as const, label: "이번 달" },
+                    { key: "lastMonth" as const, label: "지난달" },
+                    { key: "3m" as const, label: "3개월" },
+                    { key: "6m" as const, label: "6개월" },
+                    { key: "1y" as const, label: "1년" },
+                    { key: "all" as const, label: "전체" },
+                  ].map(preset => (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      onClick={() => applyProductDatePreset(preset.key)}
+                      className="px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-bold text-slate-600 transition whitespace-nowrap"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={productStartDate}
+                  onChange={e => setProductStartDate(e.target.value)}
+                  className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#528771]"
+                />
+                <span className="text-xs font-bold text-slate-400">~</span>
+                <input
+                  type="date"
+                  value={productEndDate}
+                  onChange={e => setProductEndDate(e.target.value)}
+                  className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#528771]"
+                />
+              </div>
+            </div>
+
+            {/* 제품 검색 및 선택 */}
+            <div ref={productDropdownRef} className="relative flex-1 lg:max-w-md flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-slate-700">제품 선택</span>
+                {selectedProductEntry && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedProductKey(null);
+                      setProductSearch("");
+                      setIsProductDropdownOpen(false);
+                    }}
+                    className="text-[10.5px] font-bold text-teal-700 hover:underline whitespace-nowrap"
+                  >
+                    전체 제품 표로 돌아가기
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  type="text"
+                  placeholder="제품명·옵션 검색 (선택 시 상세 내역 표시)..."
+                  value={productSearch}
+                  onFocus={() => setIsProductDropdownOpen(true)}
+                  onChange={e => {
+                    setProductSearch(e.target.value);
+                    if (selectedProductKey) setSelectedProductKey(null);
+                    setIsProductDropdownOpen(true);
+                  }}
+                  onKeyDown={e => {
+                    if (e.key === "Escape") setIsProductDropdownOpen(false);
+                  }}
+                  className={`w-full px-3 py-1.5 pr-8 rounded-xl text-xs font-semibold border focus:outline-none focus:border-[#528771] transition ${
+                    selectedProductEntry
+                      ? "bg-teal-50/70 border-teal-400 text-teal-950 font-extrabold"
+                      : "bg-slate-50 border-slate-200 text-slate-800"
+                  }`}
+                />
+                {(productSearch || selectedProductKey) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProductSearch("");
+                      setSelectedProductKey(null);
+                      setIsProductDropdownOpen(false);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-bold"
+                    title="선택 해제"
+                  >
+                    ✕
+                  </button>
+                )}
+
+                {isProductDropdownOpen && (
+                  <div className="absolute z-30 left-0 right-0 mt-1 max-h-64 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl">
+                    {productDropdownItems.length === 0 ? (
+                      <div className="py-6 text-center text-xs font-bold text-slate-400">
+                        일치하는 제품이 없습니다.
+                      </div>
+                    ) : (
+                      productDropdownItems.map(item => (
+                        <button
+                          type="button"
+                          key={item.key}
+                          onClick={() => {
+                            setSelectedProductKey(item.key);
+                            setProductSearch(item.displayName);
+                            setIsProductDropdownOpen(false);
+                          }}
+                          className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 border-b border-slate-100 last:border-none hover:bg-teal-50 transition ${
+                            selectedProductKey === item.key ? "bg-teal-50/80" : ""
+                          }`}
+                        >
+                          <span className="text-xs font-extrabold text-slate-900 truncate">
+                            {item.displayName}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-bold tabular-nums">
+                            <span
+                              className={
+                                item.salesQty > 0
+                                  ? "text-[#528771] bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded"
+                                  : "text-slate-400"
+                              }
+                            >
+                              판 {roundTo1(item.salesQty)}
+                            </span>
+                            <span
+                              className={
+                                item.purchaseQty > 0
+                                  ? "text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded"
+                                  : "text-slate-400"
+                              }
+                            >
+                              사 {roundTo1(item.purchaseQty)}
+                            </span>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {selectedProductEntry ? (
+            /* 특정 제품 선택 시: 판매·사입 개수 KPI + 좌/우 상세 내역 대조 */
+            <div className="space-y-2.5">
+              {/* 선택 제품 배너 */}
+              <div className="bg-white px-4 py-2 rounded-2xl border border-teal-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="px-2 py-0.5 rounded-md bg-teal-100 text-teal-900 text-[10px] font-extrabold shrink-0">
+                    선택 제품
+                  </span>
+                  <h2 className="text-sm font-extrabold text-slate-900 truncate">
+                    {selectedProductEntry.displayName}
+                  </h2>
+                </div>
+                <span className="text-[11px] font-bold text-slate-500 tabular-nums whitespace-nowrap">
+                  {getProductDateLabel()}
+                </span>
+              </div>
+
+              {/* 4개 핵심 수치 카드 */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="bg-white px-4 py-3 rounded-2xl shadow-sm border border-emerald-200/80 flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-bold text-slate-500">기간 판매 수량</span>
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded tabular-nums">
+                      {selectedProductEntry.salesTxIds.size}건
+                    </span>
+                  </div>
+                  <div className="text-2xl font-black text-[#528771] leading-tight tabular-nums">
+                    {roundTo1(selectedProductEntry.salesQty).toLocaleString()}
+                    <span className="text-xs font-bold text-slate-500 ml-1">개</span>
+                  </div>
+                  <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                    매출액 {selectedProductEntry.salesAmt.toLocaleString()}원
+                  </span>
+                </div>
+
+                <div className="bg-white px-4 py-3 rounded-2xl shadow-sm border border-blue-200/80 flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-bold text-slate-500">기간 사입(구매) 수량</span>
+                    <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded tabular-nums">
+                      {selectedProductEntry.purchaseTxIds.size}건
+                    </span>
+                  </div>
+                  <div className="text-2xl font-black text-blue-700 leading-tight tabular-nums">
+                    {roundTo1(selectedProductEntry.purchaseQty).toLocaleString()}
+                    <span className="text-xs font-bold text-slate-500 ml-1">개</span>
+                  </div>
+                  <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                    매입액 {selectedProductEntry.purchaseAmt.toLocaleString()}원
+                  </span>
+                </div>
+
+                <div className="bg-white px-4 py-3 rounded-2xl shadow-sm border border-slate-200 flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-bold text-slate-500">수량 증감 (사입 - 판매)</span>
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                        selectedProductEntry.netQty > 0
+                          ? "text-blue-700 bg-blue-50"
+                          : selectedProductEntry.netQty < 0
+                          ? "text-amber-700 bg-amber-50"
+                          : "text-slate-500 bg-slate-100"
+                      }`}
+                    >
+                      {selectedProductEntry.netQty > 0
+                        ? "입고 우세"
+                        : selectedProductEntry.netQty < 0
+                        ? "판매 우세"
+                        : "균형"}
+                    </span>
+                  </div>
+                  <div
+                    className={`text-2xl font-black leading-tight tabular-nums ${
+                      selectedProductEntry.netQty > 0
+                        ? "text-blue-700"
+                        : selectedProductEntry.netQty < 0
+                        ? "text-amber-700"
+                        : "text-slate-800"
+                    }`}
+                  >
+                    {selectedProductEntry.netQty > 0
+                      ? `+${selectedProductEntry.netQty.toLocaleString()}`
+                      : selectedProductEntry.netQty.toLocaleString()}
+                    <span className="text-xs font-bold text-slate-500 ml-1">개</span>
+                  </div>
+                  <span className="text-[10.5px] font-semibold text-slate-400">
+                    선택 기간 순 입출고 수량 차이
+                  </span>
+                </div>
+
+                <div className="bg-white px-4 py-3 rounded-2xl shadow-sm border border-slate-200 flex flex-col gap-1">
+                  <span className="text-[11px] font-bold text-slate-500">기간 금액 차액 (매출 - 매입)</span>
+                  <div
+                    className={`text-2xl font-black leading-tight tabular-nums truncate ${
+                      selectedProductEntry.netAmt >= 0 ? "text-slate-900" : "text-rose-600"
+                    }`}
+                    title={`${selectedProductEntry.netAmt.toLocaleString()}원`}
+                  >
+                    {selectedProductEntry.netAmt > 0
+                      ? `+${selectedProductEntry.netAmt.toLocaleString()}`
+                      : selectedProductEntry.netAmt.toLocaleString()}
+                    <span className="text-xs font-bold text-slate-500 ml-1">원</span>
+                  </div>
+                  <span className="text-[10.5px] font-semibold text-slate-400">
+                    단순 기간 합계 기준 (재고 원가 미반영)
+                  </span>
+                </div>
+              </div>
+
+              {/* 좌/우 상세 내역 대조 */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {/* 판매 내역 */}
+                <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col h-[calc(100vh-330px)] min-h-[300px]">
+                  <div className="flex justify-between items-center border-b border-slate-100 pb-2 mb-2 shrink-0">
+                    <h3 className="text-xs font-extrabold text-slate-900">
+                      📤 판매 내역 ({selectedProductEntry.salesLogs.length}행)
+                    </h3>
+                    <span className="text-[11px] font-black text-[#528771] tabular-nums">
+                      총 {roundTo1(selectedProductEntry.salesQty).toLocaleString()}개 ·{" "}
+                      {selectedProductEntry.salesAmt.toLocaleString()}원
+                    </span>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto min-h-0 hide-scrollbar">
+                    {selectedProductEntry.salesLogs.length === 0 ? (
+                      <div className="py-12 text-center text-xs font-bold text-slate-400">
+                        해당 기간에 판매 내역이 없습니다.
+                      </div>
+                    ) : (
+                      <table className="w-full text-left text-[11px]">
+                        <thead className="bg-slate-50 text-slate-500 border-b border-slate-100 sticky top-0">
+                          <tr>
+                            <th className="py-1.5 px-2 font-bold whitespace-nowrap">일자</th>
+                            <th className="py-1.5 px-2 font-bold whitespace-nowrap">고객</th>
+                            <th className="py-1.5 px-2 font-bold text-right whitespace-nowrap">수량</th>
+                            <th className="py-1.5 px-2 font-bold text-right whitespace-nowrap">단가</th>
+                            <th className="py-1.5 px-2 font-bold text-right whitespace-nowrap">금액</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-50">
+                          {selectedProductEntry.salesLogs.map((log, idx) => (
+                            <tr key={`${log.txId}-${idx}`} className="hover:bg-slate-50/80">
+                              <td className="py-1.5 px-2 font-bold text-slate-600 tabular-nums whitespace-nowrap">
+                                {log.date}
+                              </td>
+                              <td className="py-1.5 px-2 font-bold text-slate-900 whitespace-nowrap">
+                                {log.patientName}
+                                {log.paymentMethod && (
+                                  <span className="ml-1 text-[9.5px] font-semibold text-slate-400">
+                                    ({log.paymentMethod})
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-1.5 px-2 font-extrabold text-[#528771] text-right tabular-nums whitespace-nowrap">
+                                {log.qty}개
+                              </td>
+                              <td className="py-1.5 px-2 font-semibold text-slate-500 text-right tabular-nums whitespace-nowrap">
+                                {log.unitPrice.toLocaleString()}
+                              </td>
+                              <td className="py-1.5 px-2 font-extrabold text-slate-900 text-right tabular-nums whitespace-nowrap">
+                                {log.amount.toLocaleString()}원
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                </div>
+
+                {/* 사입(구매) 내역 */}
+                <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col h-[calc(100vh-330px)] min-h-[300px]">
+                  <div className="flex justify-between items-center border-b border-slate-100 pb-2 mb-2 shrink-0">
+                    <h3 className="text-xs font-extrabold text-slate-900">
+                      📥 사입(구매) 내역 ({selectedProductEntry.purchaseLogs.length}행)
+                    </h3>
+                    <span className="text-[11px] font-black text-blue-700 tabular-nums">
+                      총 {roundTo1(selectedProductEntry.purchaseQty).toLocaleString()}개 ·{" "}
+                      {selectedProductEntry.purchaseAmt.toLocaleString()}원
+                    </span>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto min-h-0 hide-scrollbar">
+                    {selectedProductEntry.purchaseLogs.length === 0 ? (
+                      <div className="py-12 text-center text-xs font-bold text-slate-400">
+                        해당 기간에 사입(구매) 내역이 없습니다.
+                      </div>
+                    ) : (
+                      <table className="w-full text-left text-[11px]">
+                        <thead className="bg-slate-50 text-slate-500 border-b border-slate-100 sticky top-0">
+                          <tr>
+                            <th className="py-1.5 px-2 font-bold whitespace-nowrap">일자</th>
+                            <th className="py-1.5 px-2 font-bold whitespace-nowrap">제조사</th>
+                            <th className="py-1.5 px-2 font-bold text-right whitespace-nowrap">수량</th>
+                            <th className="py-1.5 px-2 font-bold text-right whitespace-nowrap">사입단가</th>
+                            <th className="py-1.5 px-2 font-bold text-right whitespace-nowrap">금액</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-50">
+                          {selectedProductEntry.purchaseLogs.map((log, idx) => (
+                            <tr key={`${log.txId}-${idx}`} className="hover:bg-slate-50/80">
+                              <td className="py-1.5 px-2 font-bold text-slate-600 tabular-nums whitespace-nowrap">
+                                {log.date}
+                              </td>
+                              <td className="py-1.5 px-2 font-bold text-slate-900 truncate max-w-[140px]">
+                                {log.manufacturer}
+                              </td>
+                              <td className="py-1.5 px-2 font-extrabold text-blue-700 text-right tabular-nums whitespace-nowrap">
+                                {log.qty}개
+                              </td>
+                              <td className="py-1.5 px-2 font-semibold text-slate-500 text-right tabular-nums whitespace-nowrap">
+                                {log.unitPrice.toLocaleString()}
+                              </td>
+                              <td className="py-1.5 px-2 font-extrabold text-slate-900 text-right tabular-nums whitespace-nowrap">
+                                {log.amount.toLocaleString()}원
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* 제품 미선택 시: 기간 내 전체 제품 요약 테이블 */
+            <div className="space-y-2.5">
+              {/* 기간 전체 요약 카드 */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="bg-white px-3.5 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col gap-0.5">
+                  <span className="text-[11px] font-bold text-slate-500">조회 대상 / 거래 제품</span>
+                  <div className="text-lg font-extrabold text-slate-900 leading-tight tabular-nums">
+                    {productTableTotals.activeCount}
+                    <span className="text-[11px] font-bold text-slate-400 ml-1">
+                      / {productTableRows.length}종
+                    </span>
+                  </div>
+                </div>
+                <div className="bg-white px-3.5 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col gap-0.5">
+                  <span className="text-[11px] font-bold text-slate-500">기간 총 판매 수량</span>
+                  <div className="text-lg font-extrabold text-[#528771] leading-tight tabular-nums">
+                    {productTableTotals.salesQty.toLocaleString()}
+                    <span className="text-[11px] font-bold text-slate-500 ml-0.5">개</span>
+                    <span className="text-[10.5px] font-bold text-slate-400 ml-2">
+                      ({productTableTotals.salesAmt.toLocaleString()}원)
+                    </span>
+                  </div>
+                </div>
+                <div className="bg-white px-3.5 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col gap-0.5">
+                  <span className="text-[11px] font-bold text-slate-500">기간 총 사입 수량</span>
+                  <div className="text-lg font-extrabold text-blue-700 leading-tight tabular-nums">
+                    {productTableTotals.purchaseQty.toLocaleString()}
+                    <span className="text-[11px] font-bold text-slate-500 ml-0.5">개</span>
+                    <span className="text-[10.5px] font-bold text-slate-400 ml-2">
+                      ({productTableTotals.purchaseAmt.toLocaleString()}원)
+                    </span>
+                  </div>
+                </div>
+                <div className="bg-white px-3.5 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col gap-0.5">
+                  <span className="text-[11px] font-bold text-slate-500">순 증감 (사입 - 판매)</span>
+                  <div
+                    className={`text-lg font-extrabold leading-tight tabular-nums ${
+                      productTableTotals.netQty > 0
+                        ? "text-blue-700"
+                        : productTableTotals.netQty < 0
+                        ? "text-amber-700"
+                        : "text-slate-900"
+                    }`}
+                  >
+                    {productTableTotals.netQty > 0
+                      ? `+${productTableTotals.netQty.toLocaleString()}`
+                      : productTableTotals.netQty.toLocaleString()}
+                    <span className="text-[11px] font-bold text-slate-500 ml-0.5">개</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 전체 제품 요약표 */}
+              <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex flex-col h-[calc(100vh-285px)] min-h-[340px]">
+                <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-100 pb-2.5 mb-2 shrink-0">
+                  <div className="flex items-baseline gap-2 flex-wrap">
+                    <h2 className="text-sm font-extrabold text-slate-900">
+                      📦 제품별 판매·사입 현황
+                    </h2>
+                    <span className="text-[10.5px] font-semibold text-slate-400 tabular-nums">
+                      {getProductDateLabel()} · 행 클릭 시 상세 내역 보기
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={onlyActiveProducts}
+                        onChange={e => setOnlyActiveProducts(e.target.checked)}
+                        className="accent-[#528771] rounded"
+                      />
+                      거래 있는 제품만
+                    </label>
+                    <div className="flex bg-slate-100 p-0.5 rounded-lg text-[10.5px] font-bold">
+                      {[
+                        { key: "salesQty" as const, label: "판매수량" },
+                        { key: "purchaseQty" as const, label: "사입수량" },
+                        { key: "salesAmt" as const, label: "매출액" },
+                        { key: "purchaseAmt" as const, label: "매입액" },
+                        { key: "name" as const, label: "이름순" },
+                      ].map(opt => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setProductSortBy(opt.key)}
+                          className={`px-2 py-0.5 rounded-md transition whitespace-nowrap ${
+                            productSortBy === opt.key
+                              ? "bg-white text-teal-900 shadow-xs"
+                              : "text-slate-500 hover:text-slate-700"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-auto min-h-0 hide-scrollbar">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 border-b border-slate-200 sticky top-0 z-10">
+                      <tr>
+                        <th className="py-2 px-3 font-bold whitespace-nowrap">제품명 (옵션)</th>
+                        <th className="py-2 px-3 font-bold text-right whitespace-nowrap">판매 수량</th>
+                        <th className="py-2 px-3 font-bold text-right whitespace-nowrap">매출액</th>
+                        <th className="py-2 px-3 font-bold text-right whitespace-nowrap">사입 수량</th>
+                        <th className="py-2 px-3 font-bold text-right whitespace-nowrap">매입액</th>
+                        <th className="py-2 px-3 font-bold text-right whitespace-nowrap">증감 (사입-판매)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {productTableRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-14 text-center text-slate-400 font-bold text-xs">
+                            선택한 조건에 해당하는 제품 거래 내역이 없습니다.
+                          </td>
+                        </tr>
+                      ) : (
+                        productTableRows.map(row => (
+                          <tr
+                            key={row.key}
+                            onClick={() => {
+                              setSelectedProductKey(row.key);
+                              setProductSearch(row.displayName);
+                              setIsProductDropdownOpen(false);
+                            }}
+                            className="hover:bg-teal-50/50 cursor-pointer transition-colors"
+                          >
+                            <td className="py-2 px-3 font-extrabold text-slate-900">
+                              {row.displayName}
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right tabular-nums whitespace-nowrap ${
+                                row.salesQty > 0
+                                  ? "font-black text-[#528771]"
+                                  : "font-semibold text-slate-300"
+                              }`}
+                            >
+                              {roundTo1(row.salesQty).toLocaleString()}개
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right tabular-nums whitespace-nowrap ${
+                                row.salesAmt > 0
+                                  ? "font-bold text-slate-700"
+                                  : "font-semibold text-slate-300"
+                              }`}
+                            >
+                              {row.salesAmt.toLocaleString()}원
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right tabular-nums whitespace-nowrap ${
+                                row.purchaseQty > 0
+                                  ? "font-black text-blue-700"
+                                  : "font-semibold text-slate-300"
+                              }`}
+                            >
+                              {roundTo1(row.purchaseQty).toLocaleString()}개
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right tabular-nums whitespace-nowrap ${
+                                row.purchaseAmt > 0
+                                  ? "font-bold text-slate-700"
+                                  : "font-semibold text-slate-300"
+                              }`}
+                            >
+                              {row.purchaseAmt.toLocaleString()}원
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right font-extrabold tabular-nums whitespace-nowrap ${
+                                row.netQty > 0
+                                  ? "text-blue-700"
+                                  : row.netQty < 0
+                                  ? "text-amber-700"
+                                  : "text-slate-400"
+                              }`}
+                            >
+                              {row.netQty > 0
+                                ? `+${row.netQty.toLocaleString()}개`
+                                : `${row.netQty.toLocaleString()}개`}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                    {productTableRows.length > 0 && (
+                      <tfoot className="bg-slate-50 border-t-2 border-slate-200 sticky bottom-0">
+                        <tr className="font-black text-slate-900 tabular-nums">
+                          <td className="py-2 px-3">합계 ({productTableRows.length}종)</td>
+                          <td className="py-2 px-3 text-right text-[#528771] whitespace-nowrap">
+                            {productTableTotals.salesQty.toLocaleString()}개
+                          </td>
+                          <td className="py-2 px-3 text-right whitespace-nowrap">
+                            {productTableTotals.salesAmt.toLocaleString()}원
+                          </td>
+                          <td className="py-2 px-3 text-right text-blue-700 whitespace-nowrap">
+                            {productTableTotals.purchaseQty.toLocaleString()}개
+                          </td>
+                          <td className="py-2 px-3 text-right whitespace-nowrap">
+                            {productTableTotals.purchaseAmt.toLocaleString()}원
+                          </td>
+                          <td
+                            className={`py-2 px-3 text-right whitespace-nowrap ${
+                              productTableTotals.netQty > 0
+                                ? "text-blue-700"
+                                : productTableTotals.netQty < 0
+                                ? "text-amber-700"
+                                : "text-slate-600"
+                            }`}
+                          >
+                            {productTableTotals.netQty > 0
+                              ? `+${productTableTotals.netQty.toLocaleString()}개`
+                              : `${productTableTotals.netQty.toLocaleString()}개`}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
