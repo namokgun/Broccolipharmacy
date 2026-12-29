@@ -491,7 +491,6 @@ export default function StatsPage() {
       ...entry,
       salesLogs: [...entry.salesLogs].sort((a, b) => (b.date || "").localeCompare(a.date || "")),
       purchaseLogs: [...entry.purchaseLogs].sort((a, b) => (b.date || "").localeCompare(a.date || "")),
-      netQty: roundTo1(entry.purchaseQty - entry.salesQty),
       netAmt: entry.salesAmt - entry.purchaseAmt,
       hasActivity: entry.salesQty > 0 || entry.purchaseQty > 0 || entry.salesAmt > 0 || entry.purchaseAmt > 0,
     }));
@@ -581,7 +580,6 @@ export default function StatsPage() {
       salesAmt,
       purchaseQty,
       purchaseAmt,
-      netQty: roundTo1(purchaseQty - salesQty),
       netAmt: salesAmt - purchaseAmt,
       activeCount,
     };
@@ -1810,7 +1808,7 @@ export default function StatsPage() {
           </div>
 
           {selectedProductEntry ? (
-            /* 특정 제품 선택 시: 판매·사입 개수 KPI + 좌/우 상세 내역 대조 */
+            /* 특정 제품 선택 시: 판매·사입 KPI 3종 + 좌/우 상세 내역 대조 */
             <div className="space-y-2.5">
               {/* 선택 제품 배너 */}
               <div className="bg-white px-4 py-2 rounded-2xl border border-teal-200 flex flex-wrap items-center justify-between gap-2">
@@ -1827,8 +1825,8 @@ export default function StatsPage() {
                 </span>
               </div>
 
-              {/* 4개 핵심 수치 카드 */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {/* 3개 핵심 수치 카드 */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                 <div className="bg-white px-4 py-3 rounded-2xl shadow-sm border border-emerald-200/80 flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-bold text-slate-500">기간 판매 수량</span>
@@ -1858,44 +1856,6 @@ export default function StatsPage() {
                   </div>
                   <span className="text-[11px] font-bold text-slate-500 tabular-nums">
                     매입액 {selectedProductEntry.purchaseAmt.toLocaleString()}원
-                  </span>
-                </div>
-
-                <div className="bg-white px-4 py-3 rounded-2xl shadow-sm border border-slate-200 flex flex-col gap-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[11px] font-bold text-slate-500">수량 증감 (사입 - 판매)</span>
-                    <span
-                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                        selectedProductEntry.netQty > 0
-                          ? "text-blue-700 bg-blue-50"
-                          : selectedProductEntry.netQty < 0
-                          ? "text-amber-700 bg-amber-50"
-                          : "text-slate-500 bg-slate-100"
-                      }`}
-                    >
-                      {selectedProductEntry.netQty > 0
-                        ? "입고 우세"
-                        : selectedProductEntry.netQty < 0
-                        ? "판매 우세"
-                        : "균형"}
-                    </span>
-                  </div>
-                  <div
-                    className={`text-2xl font-black leading-tight tabular-nums ${
-                      selectedProductEntry.netQty > 0
-                        ? "text-blue-700"
-                        : selectedProductEntry.netQty < 0
-                        ? "text-amber-700"
-                        : "text-slate-800"
-                    }`}
-                  >
-                    {selectedProductEntry.netQty > 0
-                      ? `+${selectedProductEntry.netQty.toLocaleString()}`
-                      : selectedProductEntry.netQty.toLocaleString()}
-                    <span className="text-xs font-bold text-slate-500 ml-1">개</span>
-                  </div>
-                  <span className="text-[10.5px] font-semibold text-slate-400">
-                    선택 기간 순 입출고 수량 차이
                   </span>
                 </div>
 
@@ -2037,8 +1997,8 @@ export default function StatsPage() {
           ) : (
             /* 제품 미선택 시: 기간 내 전체 제품 요약 테이블 */
             <div className="space-y-2.5">
-              {/* 기간 전체 요약 카드 */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {/* 기간 전체 요약 카드 3종 */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                 <div className="bg-white px-3.5 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col gap-0.5">
                   <span className="text-[11px] font-bold text-slate-500">조회 대상 / 거래 제품</span>
                   <div className="text-lg font-extrabold text-slate-900 leading-tight tabular-nums">
@@ -2066,23 +2026,6 @@ export default function StatsPage() {
                     <span className="text-[10.5px] font-bold text-slate-400 ml-2">
                       ({productTableTotals.purchaseAmt.toLocaleString()}원)
                     </span>
-                  </div>
-                </div>
-                <div className="bg-white px-3.5 py-2.5 rounded-2xl shadow-sm border border-slate-100 flex flex-col gap-0.5">
-                  <span className="text-[11px] font-bold text-slate-500">순 증감 (사입 - 판매)</span>
-                  <div
-                    className={`text-lg font-extrabold leading-tight tabular-nums ${
-                      productTableTotals.netQty > 0
-                        ? "text-blue-700"
-                        : productTableTotals.netQty < 0
-                        ? "text-amber-700"
-                        : "text-slate-900"
-                    }`}
-                  >
-                    {productTableTotals.netQty > 0
-                      ? `+${productTableTotals.netQty.toLocaleString()}`
-                      : productTableTotals.netQty.toLocaleString()}
-                    <span className="text-[11px] font-bold text-slate-500 ml-0.5">개</span>
                   </div>
                 </div>
               </div>
@@ -2143,13 +2086,12 @@ export default function StatsPage() {
                         <th className="py-2 px-3 font-bold text-right whitespace-nowrap">매출액</th>
                         <th className="py-2 px-3 font-bold text-right whitespace-nowrap">사입 수량</th>
                         <th className="py-2 px-3 font-bold text-right whitespace-nowrap">매입액</th>
-                        <th className="py-2 px-3 font-bold text-right whitespace-nowrap">증감 (사입-판매)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {productTableRows.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-14 text-center text-slate-400 font-bold text-xs">
+                          <td colSpan={5} className="py-14 text-center text-slate-400 font-bold text-xs">
                             선택한 조건에 해당하는 제품 거래 내역이 없습니다.
                           </td>
                         </tr>
@@ -2203,19 +2145,6 @@ export default function StatsPage() {
                             >
                               {row.purchaseAmt.toLocaleString()}원
                             </td>
-                            <td
-                              className={`py-2 px-3 text-right font-extrabold tabular-nums whitespace-nowrap ${
-                                row.netQty > 0
-                                  ? "text-blue-700"
-                                  : row.netQty < 0
-                                  ? "text-amber-700"
-                                  : "text-slate-400"
-                              }`}
-                            >
-                              {row.netQty > 0
-                                ? `+${row.netQty.toLocaleString()}개`
-                                : `${row.netQty.toLocaleString()}개`}
-                            </td>
                           </tr>
                         ))
                       )}
@@ -2235,19 +2164,6 @@ export default function StatsPage() {
                           </td>
                           <td className="py-2 px-3 text-right whitespace-nowrap">
                             {productTableTotals.purchaseAmt.toLocaleString()}원
-                          </td>
-                          <td
-                            className={`py-2 px-3 text-right whitespace-nowrap ${
-                              productTableTotals.netQty > 0
-                                ? "text-blue-700"
-                                : productTableTotals.netQty < 0
-                                ? "text-amber-700"
-                                : "text-slate-600"
-                            }`}
-                          >
-                            {productTableTotals.netQty > 0
-                              ? `+${productTableTotals.netQty.toLocaleString()}개`
-                              : `${productTableTotals.netQty.toLocaleString()}개`}
                           </td>
                         </tr>
                       </tfoot>
